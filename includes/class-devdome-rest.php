@@ -1,0 +1,153 @@
+<?php
+/**
+ * REST API for the admin UI. Admin-only (manage_options + wp_rest nonce).
+ * Routes under /wp-json/devdome-analytics/v1/ : connect, disconnect, settings, stats.
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+class DEVDALYT_Rest {
+
+	/** @var DEVDALYT_API */
+	private $api;
+
+	public function __construct( DEVDALYT_API $api ) {
+		$this->api = $api;
+		add_action( 'rest_api_init', array( $this, 'register' ) );
+	}
+
+	public function register() {
+		$ns = 'devdome-analytics/v1';
+		$auth = array( $this, 'can_manage' );
+
+		register_rest_route( $ns, '/connect', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'connect' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( $ns, '/disconnect', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'disconnect' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( $ns, '/settings', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'save_settings' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( $ns, '/stats', array(
+			'methods'             => 'GET',
+			'callback'            => array( $this, 'stats' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( $ns, '/reset', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'reset' ),
+			'permission_callback' => $auth,
+		) );
+	}
+
+	public function can_manage() {
+		return current_user_can( 'manage_options' );
+	}
+
+	/** Link this site: store the Account ID (+ optional email), then verify with DevDome. */
+	public function connect( WP_REST_Request $req ) {
+		$account = strtoupper( sanitize_text_field( (string) $req->get_param( 'account_id' ) ) );
+		if ( '' !== $account ) {
+			if ( ! preg_match( '/^DD\d{8}$/', $account ) ) {
+				return new WP_Error(
+					'devdalyt_bad_account_id',
+					__( 'That Account ID doesn’t look right — it’s “DD” followed by 8 digits (find it on devdome.com under Account).', 'devdome-analytics' ),
+					array( 'status' => 400 )
+				);
+			}
+			update_option( 'devdcorev1_account_id', $account );
+		}
+		$email = sanitize_email( (string) $req->get_param( 'account_email' ) );
+		if ( '' !== $email ) {
+			update_option( 'devdcorev1_account_email', $email );
+		}
+
+		$result = $this->api->test_connection();
+		if ( empty( $result['ok'] ) ) {
+			return new WP_Error( 'devdalyt_connect_failed', $result['message'], array( 'status' => 502 ) );
+		}
+
+		update_option( 'devdcorev1_connected_at', gmdate( 'c' ) );
+		self::purge_page_caches(); // regenerate cached HTML so it carries /dd-go buy links
+		return rest_ensure_response( DEVDALYT_Admin::build_state() );
+	}
+
+	/** Flush full-page caches so already-cached HTML re-renders with (connect) / without (disconnect)
+	 *  the /dd-go link rewriting. Each call is a no-op unless that caching plugin is active. */
+	public static function purge_page_caches() {
+		if ( function_exists( 'wp_cache_flush' ) ) {
+			wp_cache_flush();
+		}
+		do_action( 'litespeed_purge_all' );                                      // LiteSpeed Cache
+		if ( function_exists( 'rocket_clean_domain' ) ) { rocket_clean_domain(); } // WP Rocket
+		if ( function_exists( 'w3tc_flush_all' ) ) { w3tc_flush_all(); }           // W3 Total Cache
+		if ( function_exists( 'wp_cache_clear_cache' ) ) { wp_cache_clear_cache(); } // WP Super Cache
+		do_action( 'cloudflare_purge_everything' );                              // Cloudflare plugin
+	}
+
+	/** Unlink: stop tracking. The auto-provisioned token is kept for reconnects. If purge=true,
+	 *  also delete this site's collected data on DevDome (else it auto-prunes after retention). */
+	public function disconnect( WP_REST_Request $req ) {
+		if ( ! empty( $req->get_param( 'purge' ) ) ) {
+			$this->api->purge();
+		}
+		update_option( 'devdcorev1_connected_at', '' );
+		self::purge_page_caches(); // drop cached HTML so /dd-go links stop being served
+		return rest_ensure_response( array( 'ok' => true ) );
+	}
+
+	/** Reset analytics: delete this site's collected data on DevDome and start fresh (stays connected). */
+	public function reset() {
+		$ok = $this->api->purge();
+		return rest_ensure_response( array( 'ok' => $ok ) );
+	}
+
+	/**
+	 * Save the tracking switches. Each option name is spelled out as a LITERAL at its
+	 * update_option() call site — a map-driven loop hides the key behind a variable and the
+	 * wp.org review scanner, unable to resolve it, assumes the worst.
+	 */
+	public function save_settings( WP_REST_Request $req ) {
+		$body = (array) $req->get_json_params();
+		$on   = static function ( $key ) use ( $body ) {
+			return ! empty( $body[ $key ] );
+		};
+		if ( array_key_exists( 'tracking', $body ) )            { update_option( 'devdalyt_tracking_enabled', $on( 'tracking' ) ); }
+		if ( array_key_exists( 'clicks', $body ) )              { update_option( 'devdalyt_click_tracking_enabled', $on( 'clicks' ) ); }
+		if ( array_key_exists( 'outbound', $body ) )            { update_option( 'devdalyt_outbound_tracking_enabled', $on( 'outbound' ) ); }
+		if ( array_key_exists( 'ai', $body ) )                  { update_option( 'devdalyt_ai_tracking_enabled', $on( 'ai' ) ); }
+		if ( array_key_exists( 'bots', $body ) )                { update_option( 'devdalyt_bot_tracking_enabled', $on( 'bots' ) ); }
+		if ( array_key_exists( 'dnt_admins', $body ) )          { update_option( 'devdalyt_dnt_admins', $on( 'dnt_admins' ) ); }
+		if ( array_key_exists( 'dnt', $body ) )                 { update_option( 'devdalyt_respect_dnt', $on( 'dnt' ) ); }
+		if ( array_key_exists( 'returning', $body ) )           { update_option( 'devdalyt_returning_visitors', $on( 'returning' ) ); }
+		if ( array_key_exists( 'debug', $body ) )               { update_option( 'devdalyt_debug_mode', $on( 'debug' ) ); }
+		if ( array_key_exists( 'delete_on_uninstall', $body ) ) { update_option( 'devdalyt_delete_data_on_uninstall', $on( 'delete_on_uninstall' ) ); }
+		// Excluded roles: allowlisted against the editable roles (saved by the Settings footer).
+		if ( array_key_exists( 'excluded_roles', $body ) ) {
+			if ( ! function_exists( 'get_editable_roles' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/user.php';
+			}
+			$raw = array_map( 'sanitize_key', (array) $body['excluded_roles'] );
+			update_option( 'devdalyt_excluded_roles', array_values( array_intersect( $raw, array_keys( get_editable_roles() ) ) ) );
+		}
+		return rest_ensure_response( array( 'ok' => true ) );
+	}
+
+	public function stats( WP_REST_Request $req ) {
+		$days = (int) $req->get_param( 'days' );
+		$days = $days > 0 ? $days : 7;
+		// Never contact DevDome for an unconnected site (the admin JS doesn't ask, but the
+		// route itself must not phone home pre-consent either) — answer with empty tiles.
+		if ( ! DEVDALYT_Analytics::is_connected() ) {
+			return rest_ensure_response( array( 'period_days' => $days ) );
+		}
+		return rest_ensure_response( $this->api->get_stats( $days ) );
+	}
+}
