@@ -199,8 +199,8 @@ class DEVDALYT_Admin {
 		     id="da-app" data-rest="<?php echo esc_attr( $rest ); ?>" data-nonce="<?php echo esc_attr( $nonce ); ?>" data-dashboard="<?php echo esc_attr( $dashboard ); ?>" data-connected="<?php echo $connected ? '1' : '0'; ?>">
 			<div class="bg-white border-b border-gray-200 shadow-sm" style="position:sticky;top:var(--wp-admin--admin-bar--height,32px);z-index:100;">
 				<div class="max-w-5xl px-6 py-4 flex items-center gap-3">
-					<div class="bg-indigo-600 p-1.5 rounded text-white inline-flex items-center justify-center">
-						<span class="dashicons dashicons-chart-area" style="font-size:20px;width:20px;height:20px;line-height:20px;"></span>
+					<div class="p-1.5 rounded text-white inline-flex items-center justify-center" style="background:linear-gradient(135deg,#2563eb,#1d4ed8);">
+						<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
 					</div>
 					<h1 class="text-xl font-bold text-gray-800" style="margin:0;line-height:1.25;">DevDome Analytics</h1>
 					<div style="margin-left:auto;display:flex;align-items:center;gap:16px;font-size:13px;font-weight:600;color:#374151;">
@@ -225,7 +225,7 @@ class DEVDALYT_Admin {
 					<section style="display:flex;justify-content:center;padding-top:32px;">
 						<div class="dd-card" style="max-width:480px;width:100%;text-align:center;padding:40px 36px;">
 							<div style="width:60px;height:60px;border-radius:16px;background:#eef2ff;display:inline-flex;align-items:center;justify-content:center;margin-bottom:18px;">
-								<span class="dashicons dashicons-chart-area" style="font-size:32px;width:32px;height:32px;color:#4f46e5;"></span>
+								<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
 							</div>
 							<h2 style="margin:0 0 6px;font-size:20px;font-weight:700;color:#1f2937;">Connect your site to DevDome</h2>
 							<p style="margin:0 0 12px;font-size:13px;color:#6b7280;">Link this site to your DevDome account to start collecting analytics.</p>

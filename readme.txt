@@ -4,7 +4,7 @@ Tags: analytics, traffic analytics, bot traffic, ai referrals, click tracking
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -211,6 +211,9 @@ One file is generated: `assets/devdome-tools-tw.css`, the admin screen's stylesh
 Those two build inputs are not included in the distributed package. Ask for them at https://devdome.com/contact and we will send them.
 
 == Changelog ==
+
+= 1.0.2 =
+* Unified DevDome suite icons and updated the suite hub with one-click installs for WordPress.org plugins.
 
 = 1.0.1 =
 * No request is made to DevDome before you act: the one-click connect link is now requested only when you press "Connect Via DevDome Account", and the account check no longer runs until a connection has been started or completed. Off by default, opt-in by a button press.

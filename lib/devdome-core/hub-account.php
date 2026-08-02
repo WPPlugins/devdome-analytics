@@ -102,7 +102,7 @@ if (!function_exists('devdcorev1_account_is_connected')) {
 function devdcorev1_hub_handle_connect_go()
 {
     if (!current_user_can('manage_options')) {
-        wp_die(esc_html__('You are not allowed to do that.', 'devdome-core'));
+        wp_die('You are not allowed to do that.');
     }
     check_admin_referer('devdcorev1_connect_go');
     update_option('devdcorev1_connect_started', time(), false);

@@ -45,6 +45,17 @@ class DEVDALYT_Analytics {
 	 * plugin), so it keeps the shared-core prefix rather than this plugin's.
 	 */
 	public static function is_connected() {
+		// One suite-wide truth: the server-verified connection state the hub renders
+		// (cached; makes no remote call before the user's explicit connect action).
+		// The connected_at timestamp is only the fallback - old-core migrations can
+		// leave it empty on a site whose token is verifiably linked (cavenyc 2026-08-01),
+		// and the two answers must never diverge.
+		if ( function_exists( 'devdcorev1_connection_state' ) ) {
+			$state = devdcorev1_connection_state();
+			if ( ! empty( $state['ok'] ) ) {
+				return true;
+			}
+		}
 		return '' !== (string) get_option( 'devdcorev1_connected_at', '' );
 	}
 
