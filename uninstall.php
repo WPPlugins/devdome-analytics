@@ -11,6 +11,24 @@
 
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
+// Housekeeping that runs on EVERY uninstall, before the opt-in guard: unscheduling our cron
+// event and removing the generated static-script cache file are not "user data" — leaving
+// them behind would orphan a daily cron with no handler and a stray file in uploads/ forever
+// (audit 2026-08-05; wp.org reviewers check for orphaned cron events).
+wp_clear_scheduled_hook( 'devdalyt_fp_refresh' );
+$devdalyt_fp = get_option( 'devdalyt_fp_paths', null );
+if ( is_array( $devdalyt_fp ) && ! empty( $devdalyt_fp['dir'] ) && preg_match( '/^[a-f0-9]{10}$/', (string) $devdalyt_fp['dir'] ) ) {
+	$devdalyt_up  = wp_get_upload_dir();
+	$devdalyt_dir = trailingslashit( $devdalyt_up['basedir'] ) . $devdalyt_fp['dir'];
+	if ( ! empty( $devdalyt_fp['file'] ) && preg_match( '/^[a-f0-9]{8}\.js$/', (string) $devdalyt_fp['file'] ) ) {
+		wp_delete_file( trailingslashit( $devdalyt_dir ) . $devdalyt_fp['file'] );
+	}
+	if ( is_dir( $devdalyt_dir ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- removing the plugin's own empty random dir at uninstall
+		@rmdir( $devdalyt_dir );
+	}
+}
+
 if ( ! get_option( 'devdalyt_delete_data_on_uninstall', false ) ) {
 	return;
 }
@@ -34,6 +52,13 @@ delete_option( 'devdalyt_plugin_version' );
 delete_option( 'devdalyt_last_connection_test' );
 delete_option( 'devdalyt_last_event_sent_at' );
 delete_option( 'devdalyt_migrated_ids' );
+// First-party delivery (1.0.3+): the switch and the random resource names. The cron event
+// and the uploads/ file were already removed above, before the opt-in guard.
+delete_option( 'devdalyt_first_party' );
+delete_option( 'devdalyt_fp_auth_failed' );
+delete_option( 'devdalyt_user_disconnected' );
+delete_option( 'devdalyt_remote_disconnected' );
+delete_option( 'devdalyt_fp_paths' );
 delete_option( 'devdalyt_delete_data_on_uninstall' );
 
 // This plugin's transients use dynamic keys (per-request-token connect handles, per-IP

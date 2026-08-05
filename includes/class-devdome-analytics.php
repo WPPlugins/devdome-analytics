@@ -92,6 +92,8 @@ class DEVDALYT_Analytics {
 		}
 		update_option( 'devdcorev1_account_id', (string) $claim['account_id'] );
 		update_option( 'devdcorev1_connected_at', gmdate( 'c' ) );
+		delete_option( 'devdalyt_user_disconnected' ); // explicit connect clears the stop marker
+		delete_option( 'devdalyt_remote_disconnected' );
 		DEVDALYT_Rest::purge_page_caches();
 		wp_safe_redirect( $clean );
 		exit;

@@ -10,7 +10,12 @@
 	if ( ! app ) { return; }
 	var REST = app.getAttribute( 'data-rest' ), NONCE = app.getAttribute( 'data-nonce' );
 	function call( path, method, body ) {
-		return fetch( REST + path, {
+		// rest_url() on a PLAIN-permalinks site (the WordPress default) is
+		// index.php?rest_route=/devdome-analytics/v1/ — already carrying a "?". A path's own
+		// query must then join with "&", or it becomes part of the rest_route value and the
+		// request dies as rest_no_route (broken Overview tiles on every such site).
+		var url = REST + ( -1 !== REST.indexOf( '?' ) ? path.replace( '?', '&' ) : path );
+		return fetch( url, {
 			method: method,
 			credentials: 'same-origin',
 			headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': NONCE },
@@ -58,6 +63,10 @@
 	function loadStats( days ) {
 		call( 'stats?days=' + days, 'GET' ).then( function ( res ) {
 			var d = ( res && res.data ) || {};
+			// Not-connected (or failed) answers carry no numbers at all. Leave the tiles on
+			// their "—" placeholders: painting absent values as hard zeros reads as "your
+			// site really had zero visitors", which is a lie.
+			if ( ! ( 'visitors' in d ) ) { return; }
 			setText( 'da-m-visitors',        fmtInt( d.visitors ) );
 			setText( 'da-m-live',            fmtInt( d.live ) );
 			setText( 'da-m-bots',            fmtInt( d.bots ) );
@@ -86,7 +95,13 @@
 			var key = cb.getAttribute( 'data-setting' ), on = cb.checked, body = {}; body[ key ] = on;
 			if ( key === 'tracking' ) { var p = document.getElementById( 'da-tracking-pill' ); if ( p ) { p.textContent = on ? 'On' : 'Off'; p.className = 'da-pill ' + ( on ? 'is-on' : 'is-off' ); } }
 			cb.disabled = true;
-			call( 'settings', 'POST', body ).then( function () { cb.disabled = false; } ).catch( function () { cb.disabled = false; cb.checked = !on; } );
+			call( 'settings', 'POST', body ).then( function ( r ) {
+				cb.disabled = false;
+				// The server may resolve a switch differently than requested (first_party:
+				// entitlement said no / could not be asked / site not connected) — mirror
+				// the stored value so the UI never shows an ON switch that is really off.
+				if ( r && r.data && typeof r.data[ key ] !== 'undefined' && !! r.data[ key ] !== on ) { cb.checked = !! r.data[ key ]; }
+			} ).catch( function () { cb.disabled = false; cb.checked = !on; } );
 		} );
 	} );
 

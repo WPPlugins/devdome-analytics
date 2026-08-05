@@ -75,6 +75,8 @@ class DEVDALYT_Rest {
 		}
 
 		update_option( 'devdcorev1_connected_at', gmdate( 'c' ) );
+		delete_option( 'devdalyt_user_disconnected' ); // explicit connect clears the stop marker
+		delete_option( 'devdalyt_remote_disconnected' );
 		self::purge_page_caches(); // regenerate cached HTML so it carries /dd-go buy links
 		return rest_ensure_response( DEVDALYT_Admin::build_state() );
 	}
@@ -99,6 +101,9 @@ class DEVDALYT_Rest {
 			$this->api->purge();
 		}
 		update_option( 'devdcorev1_connected_at', '' );
+		// The service may still have this site bound to the account; without this marker the
+		// admin screen's remote-state sync would quietly reconnect what the user just ended.
+		update_option( 'devdalyt_user_disconnected', 1 );
 		self::purge_page_caches(); // drop cached HTML so /dd-go links stop being served
 		return rest_ensure_response( array( 'ok' => true ) );
 	}
@@ -127,6 +132,36 @@ class DEVDALYT_Rest {
 		if ( array_key_exists( 'dnt_admins', $body ) )          { update_option( 'devdalyt_dnt_admins', $on( 'dnt_admins' ) ); }
 		if ( array_key_exists( 'dnt', $body ) )                 { update_option( 'devdalyt_respect_dnt', $on( 'dnt' ) ); }
 		if ( array_key_exists( 'returning', $body ) )           { update_option( 'devdalyt_returning_visitors', $on( 'returning' ) ); }
+		if ( array_key_exists( 'first_party', $body ) ) {
+			// First-Party Delivery is included in Pro and up. The entitlement lives on our
+			// service and is asked here, live: a plan that does not include it keeps the
+			// switch off and the settings screen shows the upgrade note. Nothing is blocked
+			// or crippled — tracking continues exactly as before through the normal tag.
+			$want = $on( 'first_party' );
+			// An unconnected site has nothing to relay to — the switch needs a connection first.
+			if ( $want && ! DEVDALYT_Analytics::is_connected() ) {
+				$want = false;
+			}
+			// Turning ON requires the service to have ANSWERED. A 401/timeout used to fall
+			// open and enable the paid feature on free accounts (confirmed live 2026-08-05);
+			// fail-open now only ever protects a feature that is already running.
+			$ent  = $want ? DEVDALYT_Tracker::fp_entitlement( true ) : null;
+			$want = $want && $ent && ! empty( $ent['answered'] ) && ! empty( $ent['ok'] );
+			$prev = (bool) get_option( 'devdalyt_first_party', false );
+			update_option( 'devdalyt_first_party', $want );
+			// Provision in the admin request, not on a visitor's first pageview: generates the
+			// per-site random names, places the static script copy, schedules the daily refresh.
+			if ( $want ) {
+				DEVDALYT_Tracker::fp_provision();
+			} else {
+				DEVDALYT_Tracker::fp_unschedule();
+			}
+			// The beacon endpoint is baked into cached HTML — purge on every flip, or cached
+			// pages keep posting to a path that now drops everything (audit 2026-08-05).
+			if ( $prev !== $want ) {
+				self::purge_page_caches();
+			}
+		}
 		if ( array_key_exists( 'debug', $body ) )               { update_option( 'devdalyt_debug_mode', $on( 'debug' ) ); }
 		if ( array_key_exists( 'delete_on_uninstall', $body ) ) { update_option( 'devdalyt_delete_data_on_uninstall', $on( 'delete_on_uninstall' ) ); }
 		// Excluded roles: allowlisted against the editable roles (saved by the Settings footer).
@@ -137,7 +172,14 @@ class DEVDALYT_Rest {
 			$raw = array_map( 'sanitize_key', (array) $body['excluded_roles'] );
 			update_option( 'devdalyt_excluded_roles', array_values( array_intersect( $raw, array_keys( get_editable_roles() ) ) ) );
 		}
-		return rest_ensure_response( array( 'ok' => true ) );
+		$resp = array( 'ok' => true );
+		// The first_party switch can resolve differently than requested (entitlement said no,
+		// no answer, not connected) — report the stored value so the admin UI can resync
+		// instead of showing an ON switch that is really off.
+		if ( array_key_exists( 'first_party', $body ) ) {
+			$resp['first_party'] = (bool) get_option( 'devdalyt_first_party', false );
+		}
+		return rest_ensure_response( $resp );
 	}
 
 	public function stats( WP_REST_Request $req ) {

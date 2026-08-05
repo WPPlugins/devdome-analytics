@@ -30,6 +30,8 @@ class DEVDALYT_Admin {
 		// The consent warning is part of the switch, not buried in a doc. Off by default on new
 		// sites: DevDome then writes NOTHING to a visitor's device and needs no cookie banner.
 		array( 'returning',  'Track Returning Visitors', 'Sets a first-party cookie so the same visitor is recognised across days, and clicks can be tied back to their visit (needed for affiliate attribution). You may need visitor consent for this. Leave it off and DevDome stores nothing on your visitors\' devices.' ),
+		// Honest claim on purpose: "most, not all" - never advertise a full ad-block bypass.
+		array( 'first_party', 'First-Party Delivery (Ad-Block Resistant)', 'Serves the tracking script from your own domain and relays events through your site server-side, using randomized names unique to your site. Ordinary ad blockers that block third-party analytics domains cannot drop it, so you count visitors they normally hide. Bypasses most, not all, blockers. Works alongside caching and speed plugins without configuration.' ),
 	);
 
 	public function __construct() {
@@ -146,10 +148,73 @@ class DEVDALYT_Admin {
 				'dnt_admins'          => (bool) get_option( 'devdalyt_dnt_admins', true ),
 				'dnt'                 => (bool) get_option( 'devdalyt_respect_dnt', true ),
 				'returning'           => (bool) get_option( 'devdalyt_returning_visitors', true ),
+				'first_party'         => (bool) get_option( 'devdalyt_first_party', false ),
+				// Advisory only: drives the "included in Pro and up" note next to the switch.
+				// fp_entitlement_cached() never touches the network — the old call fell through
+				// to a 6s remote fetch on a cold cache, blocking this render (audit 2026-08-05).
+				'first_party_allowed' => (bool) DEVDALYT_Tracker::fp_entitlement_cached()['ok'],
+				// The service rejected this site's credential (token rotated / never synced):
+				// delivery was auto-disabled and the switch shows a reconnect note.
+				'first_party_auth_failed' => (bool) get_option( 'devdalyt_fp_auth_failed', false ),
 				'debug'               => (bool) get_option( 'devdalyt_debug_mode', false ),
 				'delete_on_uninstall' => (bool) get_option( 'devdalyt_delete_data_on_uninstall', false ),
 			),
 		);
+	}
+
+	/**
+	 * Keep the LOCAL connection state honest against the service, both directions
+	 * (owner 2026-08-05). One status call when the admin opens this screen, at most every
+	 * 15 minutes, sending only the site id and its secret token:
+	 *
+	 *  - Locally NOT connected, service says the site is bound to an account: adopt it. A
+	 *    site verified through the devdome.com wizard used to stay "not connected" here —
+	 *    two truths, one confusing screen. An explicit local Disconnect STICKS (marker
+	 *    below); only a new explicit connect clears it.
+	 *  - Locally connected, service DEFINITIVELY rejects our credential (401/403): the site
+	 *    was removed on the dashboard or its token was rotated — flip to disconnected and
+	 *    say why, instead of showing green while every call fails. Network errors and 5xx
+	 *    change NOTHING in either direction.
+	 */
+	private static function maybe_sync_remote_connection() {
+		$site  = (string) get_option( 'devdcorev1_site_id', '' );
+		$token = (string) get_option( 'devdcorev1_site_token', '' );
+		if ( '' === $site || '' === $token || false !== get_transient( 'devdalyt_remote_state_sync' ) ) {
+			return;
+		}
+		set_transient( 'devdalyt_remote_state_sync', 1, 15 * MINUTE_IN_SECONDS );
+		$connected = DEVDALYT_Analytics::is_connected();
+		if ( ! $connected && get_option( 'devdalyt_user_disconnected', false ) ) {
+			return;
+		}
+		$r = wp_remote_post( (string) get_option( 'devdalyt_status_endpoint', DEVDALYT_DEFAULT_STATUS_ENDPOINT ), array(
+			'timeout' => 8,
+			'headers' => array( 'Content-Type' => 'application/json' ),
+			'body'    => wp_json_encode( array( 'site_id' => $site, 'site_domain' => $site, 'site_token' => $token ) ),
+		) );
+		if ( is_wp_error( $r ) ) {
+			return;
+		}
+		$code = (int) wp_remote_retrieve_response_code( $r );
+		$b    = json_decode( (string) wp_remote_retrieve_body( $r ), true );
+		if ( 200 === $code && is_array( $b ) && ! empty( $b['ok'] ) ) {
+			delete_option( 'devdalyt_remote_disconnected' );
+			if ( ! $connected && ! empty( $b['account_id'] ) && preg_match( '/^DD\d{8}$/', (string) $b['account_id'] ) ) {
+				update_option( 'devdcorev1_account_id', (string) $b['account_id'] );
+				update_option( 'devdcorev1_connected_at', gmdate( 'c' ) );
+				delete_option( 'devdalyt_user_disconnected' );
+				DEVDALYT_Rest::purge_page_caches(); // cached HTML must start carrying the tracker
+			}
+			return;
+		}
+		// Definitive rejection while the screen says connected. Only the timestamp path can
+		// be flipped locally; legacy hub-state installs keep their old behavior untouched.
+		if ( $connected && ( 401 === $code || 403 === $code )
+			&& '' !== (string) get_option( 'devdcorev1_connected_at', '' ) ) {
+			update_option( 'devdcorev1_connected_at', '' );
+			update_option( 'devdalyt_remote_disconnected', 1 );
+			DEVDALYT_Rest::purge_page_caches(); // stop serving the tracker from cached HTML
+		}
 	}
 
 	public function render() {
@@ -157,6 +222,7 @@ class DEVDALYT_Admin {
 			wp_die( esc_html__( 'You are not allowed to view this page.', 'devdome-analytics' ) );
 		}
 
+		self::maybe_sync_remote_connection();
 		$connected   = DEVDALYT_Analytics::is_connected();
 		$account_id  = (string) get_option( 'devdcorev1_account_id', '' );
 		$dashboard   = (string) get_option( 'devdalyt_dashboard_url', DEVDALYT_DEFAULT_DASHBOARD_URL );
@@ -229,8 +295,13 @@ class DEVDALYT_Admin {
 							</div>
 							<h2 style="margin:0 0 6px;font-size:20px;font-weight:700;color:#1f2937;">Connect your site to DevDome</h2>
 							<p style="margin:0 0 12px;font-size:13px;color:#6b7280;">Link this site to your DevDome account to start collecting analytics.</p>
-							<p style="margin:0 0 24px;font-size:12px;color:#6b7280;">Nothing is sent to DevDome until you press Connect. Connecting sends this site&rsquo;s domain and its secret site token to DevDome to link the site to your account &mdash; see the readme&rsquo;s External services section and the <a href="https://devdome.com/privacy-policy" target="_blank" rel="noopener">privacy policy</a>.</p>
+							<p style="margin:0 0 24px;font-size:12px;color:#6b7280;">Opening this screen only checks whether this site is already connected to a DevDome account (it sends the site&rsquo;s domain and its secret site token, nothing else). No visitor tracking starts until the site is connected. Connecting links the site to your account &mdash; see the readme&rsquo;s External services section and the <a href="https://devdome.com/privacy-policy" target="_blank" rel="noopener">privacy policy</a>.</p>
 
+							<?php if ( get_option( 'devdalyt_remote_disconnected', false ) ) : ?>
+							<p style="margin:0 0 20px;padding:10px 12px;background:#fef7e0;border:1px solid #f6e3a1;border-radius:8px;color:#7a5900;font-size:13px;">
+								<?php esc_html_e( 'This site was disconnected on the DevDome dashboard (removed or its token was rotated). Connect again to resume tracking.', 'devdome-analytics' ); ?>
+							</p>
+							<?php endif; ?>
 							<?php if ( '' !== $oauth_error ) : ?>
 							<p style="margin:0 0 20px;padding:10px 12px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#b91c1c;font-size:13px;">
 								<?php
@@ -339,7 +410,10 @@ class DEVDALYT_Admin {
 						<div class="dd-card">
 							<table class="form-table"><tbody>
 							<?php
-							$switch_values = self::build_state()['settings'];
+							$state         = self::build_state();
+							$switch_values = $state['settings'];
+							$fp_allowed    = ! empty( $switch_values['first_party_allowed'] );
+							$fp_authfail   = ! empty( $switch_values['first_party_auth_failed'] );
 							foreach ( self::SWITCHES as $sw ) :
 								list( $key, $label, $desc ) = $sw;
 								$on = ! empty( $switch_values[ $key ] ); ?>
@@ -348,6 +422,21 @@ class DEVDALYT_Admin {
 									<td>
 										<label class="dd-opt"><input type="checkbox" class="dd-check" data-setting="<?php echo esc_attr( $key ); ?>" <?php checked( $on ); ?>> Enable</label>
 										<p class="description"><?php echo esc_html( $desc ); ?></p>
+										<?php
+										// Informational upsell only, and only for this one service feature:
+										// the switch stays usable, nothing is blocked, and all other
+										// tracking is unaffected on every plan.
+										if ( 'first_party' === $key && ! $fp_allowed ) : ?>
+											<p class="description">
+												<?php esc_html_e( 'Included in the Pro plan and above.', 'devdome-analytics' ); ?>
+												<a href="https://devdome.com/pricing/" target="_blank" rel="noopener"><?php esc_html_e( 'See plans', 'devdome-analytics' ); ?></a>
+											</p>
+										<?php endif; ?>
+										<?php if ( 'first_party' === $key && $fp_authfail ) : ?>
+											<p class="description" style="color:#b91c1c;">
+												<?php esc_html_e( 'DevDome rejected this site\'s credentials, so First-Party Delivery was switched off. Disconnect and reconnect the site, then enable it again.', 'devdome-analytics' ); ?>
+											</p>
+										<?php endif; ?>
 									</td>
 								</tr>
 							<?php endforeach; ?>

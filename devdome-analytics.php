@@ -3,7 +3,7 @@
  * Plugin Name: DevDome Analytics
  * Plugin URI: https://devdome.com/features/analytics
  * Description: Traffic analytics, visitor statistics and click tracking for WordPress, with AI referral detection and bot-filtered numbers.
- * Version: 1.0.2
+ * Version: 1.0.4
  * Author: DevDome
  * Author URI: https://devdome.com
  * License: GPLv2 or later
@@ -30,7 +30,7 @@ if ( file_exists( __DIR__ . '/wporg-build.php' ) ) {
 	require __DIR__ . '/wporg-build.php';
 }
 
-define( 'DEVDALYT_VERSION', '1.0.2' );
+define( 'DEVDALYT_VERSION', '1.0.4' );
 define( 'DEVDALYT_FILE', __FILE__ );
 define( 'DEVDALYT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DEVDALYT_URL', plugin_dir_url( __FILE__ ) );
@@ -162,6 +162,7 @@ function devdalyt_seed_options() {
 	if ( null === get_option( 'devdalyt_last_connection_test', null ) )      { add_option( 'devdalyt_last_connection_test', '' ); }
 	if ( null === get_option( 'devdalyt_last_event_sent_at', null ) )        { add_option( 'devdalyt_last_event_sent_at', '' ); }
 	if ( null === get_option( 'devdalyt_delete_data_on_uninstall', null ) )  { add_option( 'devdalyt_delete_data_on_uninstall', false ); }
+	if ( null === get_option( 'devdalyt_first_party', null ) )               { add_option( 'devdalyt_first_party', false ); }
 }
 
 // Upgrade path: when the stored version lags, seed any options added in newer versions (activation
@@ -216,16 +217,37 @@ register_activation_hook( __FILE__, function () {
 	}
 } );
 
+// Deactivation must take the daily First-Party refresh event with it — nothing else
+// unschedules it, and wp.org reviewers check for cron events that outlive their handler.
+register_deactivation_hook( __FILE__, function () {
+	wp_clear_scheduled_hook( 'devdalyt_fp_refresh' );
+} );
+
 // Serve the domain-verification file so DevDome can confirm site ownership — the plugin
 // being installed is itself the proof. Matches the dashboard's /.well-known check, so a
 // plugin-connected site shows as "Connected" and stays green on the hourly re-ping.
 add_action( 'init', function () {
-	if ( ! DEVDALYT_Analytics::is_connected() ) {
-		return; // nothing to verify until the user links the site
-	}
 	$path = isset( $_SERVER['REQUEST_URI'] )
 		? (string) wp_parse_url( esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ), PHP_URL_PATH )
 		: '';
+	// Connect proof (1.0.4): the sha256 of THIS site's token, served BEFORE the site is
+	// connected — it is what makes connecting possible. The DevDome worker adopts the token a
+	// fresh install presents only when this file proves the site itself knows it (only someone
+	// who controls the site can serve it), which keeps no-first-caller-wins while unbreaking
+	// self-serve installs. The hash is one-way: reading it reveals nothing usable, and
+	// ownership still binds only through the account-authorize / snippet proofs.
+	if ( '/.well-known/devdome-connect-proof.txt' === $path ) {
+		$devdalyt_tok = (string) get_option( 'devdcorev1_site_token', '' );
+		if ( '' !== $devdalyt_tok ) {
+			header( 'Content-Type: text/plain; charset=utf-8' );
+			echo esc_html( hash( 'sha256', $devdalyt_tok ) );
+			exit;
+		}
+		return;
+	}
+	if ( ! DEVDALYT_Analytics::is_connected() ) {
+		return; // nothing to verify until the user links the site
+	}
 	if ( '/.well-known/devdome-analytics.txt' === $path ) {
 		header( 'Content-Type: text/plain; charset=utf-8' );
 		echo 'devdome-analytics-verify-v1';
