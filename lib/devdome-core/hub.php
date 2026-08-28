@@ -384,7 +384,6 @@ function devdcorev1_hub_render_default()
 
     // Counts for the summary band.
     $active_n = count($active);
-    $issue_n  = is_array($health['issues']) ? count($health['issues']) : 0;
     $update_n = 0;
     foreach ($active as $r) {
         if ($r['plugin_file'] && isset($updates[$r['plugin_file']])) {
@@ -419,33 +418,25 @@ function devdcorev1_hub_render_default()
         // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- returns fully-escaped HTML.
         if (function_exists('devdcorev1_hub_install_notice')) { echo devdcorev1_hub_install_notice(); }
         ?>
-        <div class="ddh">
-
-            <!-- header -->
-            <div class="ddh-head">
+        <!-- header bar: the suite-wide §14 frame (white bar, brand badge, title, bug report) -->
+        <div class="ddh-bar">
+            <div class="ddh-bar-in">
                 <span class="ddh-brand">DD</span>
-                <div class="ddh-htt">
-                    <h1>DevDome</h1>
-                    <p>Your DevDome plugin suite, all in one place &mdash; open any tool and see what needs attention.</p>
-                </div>
+                <h1>DevDome Dashboard</h1>
+                <a class="ddh-bug" href="<?php echo esc_url('https://devdome.com/report-bug?plugin=devdome-tools&v=' . DEVDCOREV1_VERSION); ?>" target="_blank" rel="noopener noreferrer" title="Report a bug">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>
+                </a>
             </div>
+        </div>
+        <div class="ddh">
 
             <?php // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only notice flag set by our own redirect; no data is processed.
             if (isset($_GET['ddacct']) && 'disconnected' === $_GET['ddacct']) : ?>
                 <div style="margin:0 0 14px;padding:11px 16px;border:1px solid #e5e7eb;border-radius:10px;background:#fff;color:#374151;font-weight:600;">Disconnected. This site is no longer linked to a DevDome account.</div>
             <?php endif; ?>
 
-            <!-- connect -->
-            <?php if ($connected) : ?>
-                <div class="ddh-conn is-on">
-                    <span class="ddh-ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
-                    <div class="ddh-cbody"><strong>Connected to your DevDome account</strong><span><?php echo esc_html($conn_state['email'] !== '' ? 'Signed in as ' . $conn_state['email'] . ($conn_state['account_id'] !== '' ? ' (' . $conn_state['account_id'] . ').' : '.') : 'Email alerts are connected to your DevDome account.'); ?></span></div>
-                    <form method="post" action="" style="margin:0;">
-                        <?php wp_nonce_field('devdcorev1_account', '_ddacct'); ?>
-                        <button type="submit" name="devdcorev1_disconnect" value="1" class="ddh-btn ddh-btn-ghost">Disconnect</button>
-                    </form>
-                </div>
-            <?php elseif (!$connect_dismissed) : ?>
+            <!-- connect (disconnected only; the connected account lives inside the summary card) -->
+            <?php if (!$connected && !$connect_dismissed) : ?>
                 <div class="ddh-conn">
                     <span class="ddh-ci">DD</span>
                     <div class="ddh-cbody">
@@ -457,7 +448,7 @@ function devdcorev1_hub_render_default()
                             <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="margin:0;">
                                 <input type="hidden" name="action" value="devdcorev1_connect_go">
                                 <?php wp_nonce_field('devdcorev1_connect_go'); ?>
-                                <button type="submit" class="ddh-btn ddh-btn-solid ddh-cgo">Connect Via DevDome Account</button>
+                                <button type="submit" class="ddh-btn ddh-btn-solid ddh-cgo">Connect your DevDome account</button>
                             </form>
                             <p class="ddh-chint">Opens devdome.com to sign in, then links this site.</p>
                         </div>
@@ -466,7 +457,7 @@ function devdcorev1_hub_render_default()
                 </div>
             <?php endif; ?>
 
-            <!-- summary -->
+            <!-- summary: health + connected account in ONE card -->
             <div class="ddh-sum">
                 <div class="ddh-sum-score">
                     <div class="ddh-ring">
@@ -483,20 +474,19 @@ function devdcorev1_hub_render_default()
                         <p><?php if ($score === null) : ?>Install <strong style="color:#2563eb;">Site Monitor</strong> for a full score<?php else : ?>From your <span class="gd"><?php echo (int) $active_n; ?> active</span> plugins<?php endif; ?></p>
                     </div>
                 </div>
-                <div class="ddh-kpis">
-                    <div class="ddh-kpi">
-                        <span class="ddh-kpi-ic good"><?php echo $ic_check; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span>
-                        <span class="ddh-kpi-tx"><b><?php echo (int) $active_n; ?></b><span>Active</span></span>
-                    </div>
-                    <div class="ddh-kpi">
-                        <span class="ddh-kpi-ic warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg></span>
-                        <span class="ddh-kpi-tx"><b class="<?php echo $issue_n ? 'warn' : ''; ?>"><?php echo (int) $issue_n; ?></b><span>Issues to review</span></span>
-                    </div>
-                    <div class="ddh-kpi">
-                        <span class="ddh-kpi-ic blue"><?php echo $ic_update; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span>
-                        <span class="ddh-kpi-tx"><b><?php echo (int) $update_n; ?></b><span>Updates</span></span>
-                    </div>
+                <?php if ($connected) : ?>
+                <div class="ddh-sum-acct">
+                    <span class="ddh-ci on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+                    <div class="ddh-cbody"><strong>Connected to your DevDome account</strong><span><?php
+                        $ddh_plan = !empty($conn_state['plan']) ? ' ' . ucfirst((string) $conn_state['plan']) . ' plan.' : '';
+                        echo esc_html(($conn_state['email'] !== '' ? 'Signed in as ' . $conn_state['email'] . ($conn_state['account_id'] !== '' ? ' (' . $conn_state['account_id'] . ').' : '.') : 'Email alerts are connected to your DevDome account.') . $ddh_plan);
+                    ?></span></div>
+                    <form method="post" action="" style="margin:0 0 0 auto;">
+                        <?php wp_nonce_field('devdcorev1_account', '_ddacct'); ?>
+                        <button type="submit" name="devdcorev1_disconnect" value="1" class="ddh-btn ddh-btn-ghost">Disconnect</button>
+                    </form>
                 </div>
+                <?php endif; ?>
             </div>
 
             <!-- active -->
@@ -507,7 +497,7 @@ function devdcorev1_hub_render_default()
                 <?php endif; ?>
             </div>
             <?php if (empty($active)) : ?>
-                <div class="ddh-empty">No DevDome plugins active yet &mdash; add one from <strong>More tools</strong> below.</div>
+                <div class="ddh-empty">No DevDome plugins active yet. Add one from <strong>More tools</strong> below.</div>
             <?php else : ?>
             <div class="ddh-list">
                 <?php foreach ($active as $r) :
@@ -606,20 +596,28 @@ function devdcorev1_hub_inline_css()
 {
     return <<<'CSS'
         .dd-app{background:#f4f6fa;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#0f172a;min-height:100vh;margin:0 0 0 -20px;padding:0}
-        .dd-app .ddh{max-width:1000px;margin:0;padding:30px 26px 64px}
+        .dd-app .ddh{max-width:1024px;margin:0;padding:12px 24px 24px}
         .dd-app .ddh *{box-sizing:border-box}
-        .dd-app .ddh-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;font-weight:600;border-radius:9px;padding:7px 14px;text-decoration:none;flex:none;cursor:pointer;line-height:1;border:1px solid transparent;white-space:nowrap;transition:.12s}
+        /* §14 header bar: same frame as every plugin page. */
+        .dd-app .ddh-bar{background:#fff;border-bottom:1px solid #e5e7eb;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+        .dd-app .ddh-bar-in{max-width:1024px;padding:16px 24px;display:flex;align-items:center;gap:12px}
+        .dd-app .ddh-bar-in h1{margin:0;font-size:20px;font-weight:700;color:#1f2937;line-height:1.25}
+        .dd-app .ddh-bug{margin-left:auto;width:36px;height:36px;border-radius:50px;border:1px solid #dadce0;background:#fff;display:grid;place-items:center;color:#5f6368;text-decoration:none;transition:all .2s}
+        .dd-app .ddh-bug:hover{background:#f8fbff;border-color:#1967d2;color:#1967d2}
+        .dd-app .ddh-bug svg{width:16px;height:16px}
+        /* Buttons: same geometry as the design-system .dd-btn (px-5 py-2.5, 14px, rounded-lg). */
+        .dd-app .ddh-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:600;border-radius:8px;padding:10px 20px;text-decoration:none;flex:none;cursor:pointer;line-height:1;border:1px solid transparent;white-space:nowrap;transition:.12s}
         .dd-app .ddh-btn svg{width:14px;height:14px}
         .dd-app .ddh-btn-ghost{color:#2563eb;background:#eaf1ff;border-color:#cfe0ff}
         .dd-app .ddh-btn-ghost:hover{background:#2563eb;color:#fff;border-color:#2563eb}
         .dd-app .ddh-btn-solid{color:#fff;background:#2563eb;border-color:#2563eb;box-shadow:0 4px 10px -3px rgba(37,99,235,.5)}
         .dd-app .ddh-btn-solid:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
-        .dd-app .ddh-btn-sm{padding:6px 11px;font-size:12px}
+        .dd-app .ddh-btn-sm{padding:6px 12px;font-size:12px}
         .dd-app .ddh-head{display:flex;align-items:center;gap:14px;margin-bottom:24px}
-        .dd-app .ddh-brand{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:13px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 8px 18px -6px rgba(37,99,235,.55);flex:none;color:#fff;font-weight:800;letter-spacing:-1px;font-size:17px}
+        .dd-app .ddh-brand{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 8px 18px -6px rgba(37,99,235,.55);flex:none;color:#fff;font-weight:800;letter-spacing:-1px;font-size:17px}
         .dd-app .ddh-htt h1{margin:0;font-size:21px;font-weight:800;letter-spacing:-.02em;color:#0f172a}
         .dd-app .ddh-htt p{margin:3px 0 0;font-size:13.5px;color:#475569;font-weight:450;line-height:1.45}
-        .dd-app .ddh-conn{display:flex;align-items:center;gap:16px;background:#fff;border:1px solid #cfe0ff;border-radius:16px;padding:18px 20px;margin-bottom:28px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 12px 30px -20px rgba(15,23,42,.30);position:relative}
+        .dd-app .ddh-conn{display:flex;align-items:center;gap:16px;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin-bottom:24px;box-shadow:0 1px 2px rgba(0,0,0,.05);position:relative}
         .dd-app .ddh-conn.is-on{border-color:#a7f3d0;background:#f0fdf6}
         .dd-app .ddh-ci{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:12px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 7px 15px -6px rgba(37,99,235,.6);flex:none;color:#fff;font-weight:800;letter-spacing:-1px;font-size:18px}
         .dd-app .ddh-conn.is-on .ddh-ci{background:#10b981;box-shadow:none}
@@ -635,8 +633,10 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-chint{font-size:11px;color:#8a94a6;text-align:center;margin:0}
         .dd-app .ddh-cx{position:absolute;top:11px;right:14px;color:#aab2c2;font-size:17px;line-height:1;text-decoration:none}
         .dd-app .ddh-cx:hover{color:#475569}
-        .dd-app .ddh-sum{display:flex;align-items:stretch;background:#fff;border:1px solid #e6eaf1;border-radius:18px;box-shadow:0 1px 2px rgba(15,23,42,.05),0 22px 50px -24px rgba(37,99,235,.30);padding:6px;margin-bottom:32px;overflow:hidden}
-        .dd-app .ddh-sum-score{display:flex;align-items:center;gap:18px;padding:20px 26px;flex:none}
+        .dd-app .ddh-sum{display:flex;align-items:stretch;background:#fff;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.05);margin-bottom:24px;overflow:hidden}
+        .dd-app .ddh-sum-score{display:flex;align-items:center;gap:18px;padding:20px 24px;flex:none}
+        .dd-app .ddh-sum-acct{display:flex;align-items:center;gap:14px;padding:20px 24px;flex:1;min-width:0;border-left:1px solid #f3f4f6}
+        .dd-app .ddh-ci.on{background:#10b981;box-shadow:none}
         .dd-app .ddh-ring{position:relative;width:80px;height:80px;flex:none}
         .dd-app .ddh-ring svg{transform:rotate(-90deg)}
         .dd-app .ddh-ring-txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
@@ -646,25 +646,14 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-sum-label h2{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;color:#0f172a}
         .dd-app .ddh-sum-label p{margin:5px 0 0;font-size:12px;color:#8a94a6;line-height:1.5}
         .dd-app .ddh-sum-label .gd{color:#2563eb;font-weight:600}
-        .dd-app .ddh-kpis{display:flex;flex:1;align-items:stretch;margin:6px 6px 6px 0;border-radius:13px;background:#f6f8fc;border:1px solid #eef1f7}
-        .dd-app .ddh-kpi{flex:1;display:flex;align-items:center;gap:11px;padding:18px 22px;position:relative}
-        .dd-app .ddh-kpi+.ddh-kpi::before{content:"";position:absolute;left:0;top:26%;bottom:26%;width:1px;background:#e6eaf1}
-        .dd-app .ddh-kpi-ic{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:10px;flex:none}
-        .dd-app .ddh-kpi-ic svg{width:17px;height:17px}
-        .dd-app .ddh-kpi-ic.good{background:#e9f7ee;color:#15a34a}
-        .dd-app .ddh-kpi-ic.warn{background:#fdf4e6;color:#c2740a}
-        .dd-app .ddh-kpi-ic.blue{background:#eaf1ff;color:#2563eb}
-        .dd-app .ddh-kpi-tx{display:flex;align-items:baseline;gap:7px;min-width:0}
-        .dd-app .ddh-kpi-tx b{font-size:19px;font-weight:800;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums;color:#0f172a}
-        .dd-app .ddh-kpi-tx b.warn{color:#c2740a}
-        .dd-app .ddh-kpi-tx span{font-size:12px;font-weight:600;color:#8a94a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .dd-app .ddh-sec{display:flex;align-items:center;gap:10px;margin:0 2px 13px}
         .dd-app .ddh-sec h3{margin:0;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#8a94a6}
         .dd-app .ddh-count{display:inline-flex;align-items:center;justify-content:center;min-width:21px;height:21px;padding:0 7px;border-radius:999px;background:#eaf1ff;color:#2563eb;font-size:11px;font-weight:800}
         .dd-app .ddh-updall{margin-left:auto}
-        .dd-app .ddh-empty{border:1px dashed #cfe0ff;border-radius:14px;background:#fff;padding:18px;font-size:13px;color:#8a94a6;margin-bottom:30px}
-        .dd-app .ddh-list{background:#fff;border:1px solid #e6eaf1;border-radius:16px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 12px 30px -20px rgba(15,23,42,.30);overflow:hidden;margin-bottom:30px}
-        .dd-app .ddh-row{border-top:1px solid #eef1f7}
+        .dd-app .ddh-empty{border:1px dashed #cfe0ff;border-radius:12px;background:#fff;padding:18px;font-size:13px;color:#8a94a6;margin-bottom:28px}
+        /* §14 card list: one white card, one row per tool. */
+        .dd-app .ddh-list{background:#fff;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:hidden;margin-bottom:28px}
+        .dd-app .ddh-row{border-top:1px solid #f3f4f6}
         .dd-app .ddh-list>.ddh-row:first-child{border-top:0}
         .dd-app details.ddh-row>summary{list-style:none}
         .dd-app details.ddh-row>summary::-webkit-details-marker{display:none}
@@ -692,7 +681,7 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-st .caret svg{width:15px;height:15px;display:block;color:#c08a2e}
         .dd-app details.ddh-row[open] .ddh-st .caret{transform:rotate(180deg)}
         .dd-app .ddh-drop{padding:2px 18px 16px 76px;background:#fcfdff}
-        .dd-app .ddh-iss{border:1px solid #f1dcb6;background:#fdf4e6;border-radius:11px;padding:11px 13px;margin-top:8px}
+        .dd-app .ddh-iss{border:1px solid #f1dcb6;background:#fdf4e6;border-radius:10px;padding:11px 13px;margin-top:8px}
         .dd-app .ddh-iss b{display:block;font-size:12.5px;font-weight:700;color:#92560a}
         .dd-app .ddh-iss span{display:block;font-size:11.5px;color:#475569;margin-top:3px;line-height:1.45}
         .dd-app .ddh-row.inact .ddh-logo,.dd-app .ddh-row.avail .ddh-logo{background:#e9edf4;box-shadow:none}
@@ -701,7 +690,7 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-btn.is-loading{pointer-events:none;cursor:default;opacity:.92}
         .dd-app .ddh-spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:ddh-spin .6s linear infinite;flex:none}
         @keyframes ddh-spin{to{transform:rotate(360deg)}}
-        @media (max-width:782px){.dd-app{margin-left:-10px}.dd-app .ddh-conn{flex-wrap:wrap}.dd-app .ddh-cctl{width:100%}.dd-app .ddh-sum{flex-wrap:wrap}}
+        @media (max-width:782px){.dd-app{margin-left:-10px}.dd-app .ddh-conn{flex-wrap:wrap}.dd-app .ddh-cctl{width:100%}.dd-app .ddh-sum{flex-wrap:wrap}.dd-app .ddh-sum-acct{border-left:0;border-top:1px solid #f3f4f6;flex-wrap:wrap}}
 CSS;
 }
 

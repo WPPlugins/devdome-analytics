@@ -55,6 +55,12 @@ class DEVDALYT_Analytics {
 			if ( ! empty( $state['ok'] ) ) {
 				return true;
 			}
+			// A stored verification verdict is DEFINITIVE: once the server has answered
+			// "not linked", a stale local connected_at timestamp must never overrule it
+			// and paint a Connected UI (2026-08-11: disconnect left the badge green).
+			if ( false !== get_option( 'devdcorev1_conn_state', false ) ) {
+				return false;
+			}
 		}
 		return '' !== (string) get_option( 'devdcorev1_connected_at', '' );
 	}
@@ -94,6 +100,14 @@ class DEVDALYT_Analytics {
 		update_option( 'devdcorev1_connected_at', gmdate( 'c' ) );
 		delete_option( 'devdalyt_user_disconnected' ); // explicit connect clears the stop marker
 		delete_option( 'devdalyt_remote_disconnected' );
+		// Drop the stale "not linked" verdict + its cache marker and re-verify NOW —
+		// a stored negative verdict is definitive for is_connected(), so leaving it
+		// behind would keep the UI on "Connect" after a successful claim.
+		delete_option( 'devdcorev1_conn_state' );
+		delete_transient( 'devdcorev1_conn_checked' );
+		if ( function_exists( 'devdcorev1_connection_state' ) ) {
+			devdcorev1_connection_state( true );
+		}
 		DEVDALYT_Rest::purge_page_caches();
 		wp_safe_redirect( $clean );
 		exit;

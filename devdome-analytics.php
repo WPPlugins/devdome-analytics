@@ -3,7 +3,7 @@
  * Plugin Name: DevDome Analytics
  * Plugin URI: https://devdome.com/features/analytics
  * Description: Traffic analytics, visitor statistics and click tracking for WordPress, with AI referral detection and bot-filtered numbers.
- * Version: 1.0.4
+ * Version: 1.0.5
  * Author: DevDome
  * Author URI: https://devdome.com
  * License: GPLv2 or later
@@ -30,7 +30,7 @@ if ( file_exists( __DIR__ . '/wporg-build.php' ) ) {
 	require __DIR__ . '/wporg-build.php';
 }
 
-define( 'DEVDALYT_VERSION', '1.0.4' );
+define( 'DEVDALYT_VERSION', '1.0.5' );
 define( 'DEVDALYT_FILE', __FILE__ );
 define( 'DEVDALYT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DEVDALYT_URL', plugin_dir_url( __FILE__ ) );
@@ -99,6 +99,7 @@ function devdalyt_stitch_redirect( $location, $status ) {
 	// those strip %XX escapes or bare colons in the query, corrupting the recorded from-path. The
 	// allowlist removes control bytes and anything a URI cannot legally contain, and the value is
 	// rawurlencode()d before it reaches the redirect URL below.
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized by the printable-ASCII allowlist on this line (see comment above); recognized sanitizers corrupt %XX escapes in the recorded path.
 	$from = isset( $_SERVER['REQUEST_URI'] ) ? preg_replace( '/[^\x21-\x7E]/', '', (string) wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 	if ( '' === $from ) { return $location; }
 	$from = preg_replace( '/[?&]_dd=[^&]*/', '', $from );

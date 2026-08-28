@@ -100,30 +100,18 @@
 				// The server may resolve a switch differently than requested (first_party:
 				// entitlement said no / could not be asked / site not connected) — mirror
 				// the stored value so the UI never shows an ON switch that is really off.
-				if ( r && r.data && typeof r.data[ key ] !== 'undefined' && !! r.data[ key ] !== on ) { cb.checked = !! r.data[ key ]; }
+				if ( r && r.data && typeof r.data[ key ] !== 'undefined' && !! r.data[ key ] !== on ) {
+					cb.checked = !! r.data[ key ];
+					// first_party: the refusal just stored a fresh entitlement verdict — reload so
+					// PHP re-renders the row frozen with the gate strip, not a snapped-back switch.
+					if ( key === 'first_party' ) { window.location.reload(); }
+				}
 			} ).catch( function () { cb.disabled = false; cb.checked = !on; } );
 		} );
 	} );
 
-	var connectBtn = document.getElementById( 'da-connect' );
-	if ( connectBtn ) { connectBtn.addEventListener( 'click', function () {
-		connectBtn.disabled = true; connectBtn.textContent = 'Connecting…';
-		var ac = document.getElementById( 'da-account-id' );
-		call( 'connect', 'POST', { account_id: ac ? ac.value.trim() : '' } ).then( function ( res ) {
-			if ( res.ok ) { window.location.reload(); }
-			else { alert( ( res.data && res.data.message ) || 'Connection failed.' ); connectBtn.disabled = false; connectBtn.textContent = 'Connect'; }
-		} ).catch( function () { connectBtn.disabled = false; connectBtn.textContent = 'Connect'; } );
-	} ); }
-
-	// Connect-method segmented toggle: switch between the "DevDome Account" and "Account ID" panels.
-	app.querySelectorAll( '.da-seg-btn' ).forEach( function ( btn ) {
-		btn.addEventListener( 'click', function () {
-			var method = btn.getAttribute( 'data-method' );
-			app.querySelectorAll( '.da-seg-btn' ).forEach( function ( b ) { b.classList.toggle( 'is-active', b === btn ); } );
-			app.querySelectorAll( '[data-panel]' ).forEach( function ( p ) { p.style.display = ( p.getAttribute( 'data-panel' ) === method ) ? 'block' : 'none'; } );
-			if ( 'id' === method ) { var fld = document.getElementById( 'da-account-id' ); if ( fld ) { setTimeout( function () { fld.focus(); }, 0 ); } }
-		} );
-	} );
+	// Manual Account-ID connect removed (2026-08-11): connecting goes through the
+	// "Connect Via DevDome Account" flow only, so the account is always the signed-in one.
 
 	var testBtn = null; // Test Connection removed (button + /test route gone); block below is inert.
 	if ( testBtn ) { testBtn.addEventListener( 'click', function () {

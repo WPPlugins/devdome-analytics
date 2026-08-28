@@ -1,43 +1,78 @@
-=== DevDome Analytics – Real Traffic Without Bot Noise ===
+=== DevDome Analytics – WordPress Analytics, Visitor Stats & AI Bot Tracking ===
 Contributors: devdome
 Tags: analytics, traffic analytics, bot traffic, ai referrals, click tracking
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.4
+Stable tag: 1.0.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-See real visitors, not bot-inflated traffic. Track pageviews, AI referrals, outbound clicks, live visitors, and crawlers separately.
+WordPress analytics plugin with real-time visitor stats, traffic analytics, AI crawler tracking, bot detection and outbound click tracking.
 
 == Description ==
 
-DevDome Analytics shows you how many real people visit your site. Bots and crawlers are counted separately, so your numbers are not inflated.
+= WordPress Analytics & Visitor Tracking =
 
-Install the plugin, connect your free DevDome account, done. The plugin stays light: no analytics tables in your WordPress database. Key numbers show in wp-admin; the full dashboard lives in your DevDome account.
+DevDome Analytics is a WordPress analytics plugin for real-time visitor statistics, website traffic analytics, visitor tracking, bot detection, AI crawler tracking, traffic sources, pageviews, sessions, and outbound click tracking.
 
-**What you get**
+See how many real people visit your WordPress site while bots and AI crawlers are measured separately, so automated traffic does not inflate your human visitor statistics.
 
-* Visitors, pageviews, sessions, live visitors, top pages, referrers, countries, devices.
-* Bots and AI crawlers (Googlebot, GPTBot, ClaudeBot and others) reported separately from humans.
-* Visits referred by AI assistants such as ChatGPT and Perplexity.
-* Outbound-link click tracking that keeps counting when ad blockers stop the analytics script.
-* Reports from the last 24 hours up to 12 months.
+A lightweight Google Analytics alternative for WordPress that stores no analytics data in custom tables inside your WordPress database.
 
-**First-Party Delivery (Pro plans and above)**
+= Real-Time WordPress Analytics =
 
-An optional switch. The tracking script is served from your own domain and events go through your own server, with randomized names unique to your site, so ad blockers that block third-party analytics domains cannot drop them. Bypasses most, not all, blockers. Works with caching and speed plugins without configuration.
+Track visitors, pageviews, sessions, live visitors, top pages, traffic sources and referrers, countries, devices and browsers, outbound link clicks, bots, AI crawlers, and AI referral traffic.
 
-**Private by default**
+Key visitor statistics appear directly inside WordPress, while your DevDome dashboard provides detailed website analytics reports covering periods from the last 24 hours up to 12 months.
 
-* Cookieless on new installs: nothing is stored on your visitors' devices, so no cookie banner is needed for DevDome.
-* Returning-visitor tracking is optional and off on new installs.
-* Administrators and editors are not tracked by default, and you can exclude any role.
-* The browser Do Not Track signal is respected by default.
-* No form values, post content, user accounts, customer or order data are collected.
-* Every tracking feature has its own switch, plus one master switch.
+= Separate Real Visitors From Bots =
 
-A free DevDome account is required: collection and reports run on the hosted DevDome service. Nothing is tracked or sent before you connect the site.
+Search engines, SEO crawlers, monitoring services, and AI bots constantly request WordPress websites. DevDome Analytics detects known bots and reports them separately from human visitors.
+
+Detected crawlers include Googlebot, Bingbot, GPTBot, ChatGPT-User, ClaudeBot, PerplexityBot, Google-Extended, CCBot, AhrefsBot, SemrushBot, and other known crawlers.
+
+Unknown or deliberately disguised bots may not always be identifiable.
+
+= AI Crawler Tracking & AI Referral Traffic =
+
+See which AI crawlers visit your WordPress website. Known AI bots are identified separately from search-engine bots and human traffic, helping you understand when services such as ChatGPT, Claude, Perplexity, and Google-Extended access your content.
+
+The plugin reports detected crawlers. It does not block them.
+
+DevDome Analytics can also identify visits referred by supported AI assistants such as ChatGPT and Perplexity, helping you measure AI referral traffic separately from other website traffic sources.
+
+= Outbound Click Tracking =
+
+Track clicks on links that take visitors away from your WordPress site, including affiliate links, product links, partner websites, social profiles, and other external destinations.
+
+Outbound clicks can be relayed through your own WordPress server so they can continue to be measured when ordinary third-party analytics requests are blocked.
+
+= Cookieless & First-Party Analytics =
+
+General website analytics are cookieless on new installations.
+
+Returning-visitor tracking is optional and disabled by default. Outbound click tracking can use random visitor and session identifiers when a visitor clicks an external link and can also be disabled independently.
+
+First-Party Delivery is available on supported DevDome plans. When enabled, the analytics script is served from your own domain and tracking events are relayed through your WordPress server using randomized site-specific paths.
+
+This can reduce analytics data loss caused by browser extensions and ad blockers that target known third-party analytics domains, although no tracking method can guarantee detection of every visit.
+
+= Privacy Controls =
+
+You can independently enable or disable analytics tracking, returning visitor tracking, outbound click tracking, AI referral tracking, and bot and crawler tracking.
+
+Administrators and editors are excluded by default, additional WordPress roles can be excluded, and the browser Do Not Track signal is respected by default.
+
+DevDome Analytics does not collect form field values, post content, WordPress user accounts, customer data, order data, or activity inside wp-admin.
+
+= No Analytics Tables in WordPress =
+
+Analytics events are processed by the hosted DevDome Analytics service instead of being stored in custom analytics tables inside your WordPress database.
+
+A free DevDome account is required because analytics events are processed and reports are generated by the hosted service.
+
+Nothing is tracked or sent until the site is connected.
 
 == External services ==
 
@@ -190,6 +225,14 @@ One file is generated: `assets/devdome-tools-tw.css`, the admin screen's stylesh
 Those two build inputs are not included in the distributed package. Ask for them at https://devdome.com/contact and we will send them.
 
 == Changelog ==
+
+= 1.0.5 =
+* First-Party Delivery is honest about why it is unavailable: while the site is not connected the switch is disabled with a Connect button above it, and on the Free plan it shows "Included in the Pro plan and above" instead of switching itself back off. Plan changes now reach the screen within minutes.
+* The manual Account ID connect option was removed. Connecting is always the one-click, signed-in flow.
+* Disconnecting from the plugin now also unlinks the site on DevDome servers and clears every cached account detail, so every DevDome plugin on the site agrees immediately.
+* The DevDome Dashboard (suite hub) was redesigned: cleaner cards, your account email and plan on the overview, and update buttons shown only when an update really exists.
+* One button system across the suite: the same Connect button and the same Save Settings button in every DevDome plugin.
+* New bug-report button in the page header.
 
 = 1.0.4 =
 * New: First-Party Delivery, an optional ad-block-resistant mode (off by default, included in the DevDome Pro plan and above). The tracking script is served from your own domain and events relay through your own site server-side with randomized per-site names, so ordinary blockers of third-party analytics domains cannot drop them. Bypasses most, not all, blockers. Every relayed field is validated and sanitized, identity always comes from the plugin's own settings, and the relay accepts only same-site browser requests.

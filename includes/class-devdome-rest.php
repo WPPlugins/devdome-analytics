@@ -20,11 +20,6 @@ class DEVDALYT_Rest {
 		$ns = 'devdome-analytics/v1';
 		$auth = array( $this, 'can_manage' );
 
-		register_rest_route( $ns, '/connect', array(
-			'methods'             => 'POST',
-			'callback'            => array( $this, 'connect' ),
-			'permission_callback' => $auth,
-		) );
 		register_rest_route( $ns, '/disconnect', array(
 			'methods'             => 'POST',
 			'callback'            => array( $this, 'disconnect' ),
@@ -52,34 +47,9 @@ class DEVDALYT_Rest {
 	}
 
 	/** Link this site: store the Account ID (+ optional email), then verify with DevDome. */
-	public function connect( WP_REST_Request $req ) {
-		$account = strtoupper( sanitize_text_field( (string) $req->get_param( 'account_id' ) ) );
-		if ( '' !== $account ) {
-			if ( ! preg_match( '/^DD\d{8}$/', $account ) ) {
-				return new WP_Error(
-					'devdalyt_bad_account_id',
-					__( 'That Account ID doesn’t look right — it’s “DD” followed by 8 digits (find it on devdome.com under Account).', 'devdome-analytics' ),
-					array( 'status' => 400 )
-				);
-			}
-			update_option( 'devdcorev1_account_id', $account );
-		}
-		$email = sanitize_email( (string) $req->get_param( 'account_email' ) );
-		if ( '' !== $email ) {
-			update_option( 'devdcorev1_account_email', $email );
-		}
-
-		$result = $this->api->test_connection();
-		if ( empty( $result['ok'] ) ) {
-			return new WP_Error( 'devdalyt_connect_failed', $result['message'], array( 'status' => 502 ) );
-		}
-
-		update_option( 'devdcorev1_connected_at', gmdate( 'c' ) );
-		delete_option( 'devdalyt_user_disconnected' ); // explicit connect clears the stop marker
-		delete_option( 'devdalyt_remote_disconnected' );
-		self::purge_page_caches(); // regenerate cached HTML so it carries /dd-go buy links
-		return rest_ensure_response( DEVDALYT_Admin::build_state() );
-	}
+	// Manual Account-ID connect removed (2026-08-11): connecting goes through the two-sided
+	// devdome.com flow only (handle_connect_go / maybe_complete_oauth_connect), so the linked
+	// account is always the one actually signed in — an arbitrary typed ID can no longer bind.
 
 	/** Flush full-page caches so already-cached HTML re-renders with (connect) / without (disconnect)
 	 *  the /dd-go link rewriting. Each call is a no-op unless that caching plugin is active. */
@@ -100,7 +70,25 @@ class DEVDALYT_Rest {
 		if ( ! empty( $req->get_param( 'purge' ) ) ) {
 			$this->api->purge();
 		}
+		// Unlink server-side too (token-authenticated), same as the hub Disconnect — otherwise
+		// the next verify re-paints "Connected" from the still-bound service record.
+		$site  = (string) get_option( 'devdcorev1_site_id', '' );
+		$token = (string) get_option( 'devdcorev1_site_token', '' );
+		if ( '' !== $site && '' !== $token ) {
+			wp_remote_post( 'https://api.devdome.com/plugin/disconnect', array(
+				'timeout' => 10,
+				'headers' => array( 'Content-Type' => 'application/json' ),
+				'body'    => wp_json_encode( array( 'site' => $site, 'token' => $token ) ),
+			) );
+		}
 		update_option( 'devdcorev1_connected_at', '' );
+		// Disconnect wipes the WHOLE local identity + verdict cache — any survivor
+		// (account_id, cached ok-state) re-paints a Connected UI somewhere in the suite.
+		delete_option( 'devdcorev1_account_id' );
+		delete_option( 'devdcorev1_account_email' );
+		delete_option( 'devdcorev1_account_connected' ); // legacy flag, unread since 1.5.0
+		delete_option( 'devdcorev1_conn_state' );
+		delete_transient( 'devdcorev1_conn_checked' );
 		// The service may still have this site bound to the account; without this marker the
 		// admin screen's remote-state sync would quietly reconnect what the user just ended.
 		update_option( 'devdalyt_user_disconnected', 1 );

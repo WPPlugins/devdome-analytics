@@ -41,7 +41,7 @@ class DEVDALYT_Admin {
 	}
 
 	/**
-	 * The user pressed "Connect Via DevDome Account" — the ONE place the connect handshake
+	 * The user pressed "Connect your DevDome account" — the ONE place the connect handshake
 	 * starts. No request leaves the site before this explicit, nonce-checked action: the page
 	 * render itself never contacts DevDome. Registers the connect request (site-authenticated),
 	 * stashes its single-use nonce in a transient, and sends the browser to devdome.com with
@@ -119,9 +119,6 @@ class DEVDALYT_Admin {
 			.dd-app .da-optlist { display:block; }
 			.dd-app .da-optlist .dd-opt { display:flex; align-items:center; gap:6px; margin:0 0 8px; }
 			.dd-app .da-optlist .dd-opt:last-child { margin-bottom:0; }
-			/* Connect-method segmented toggle (DevDome Account / Account ID). */
-			.da-seg-btn { border:none; background:transparent; color:#6b7280; font-weight:600; font-size:13px; padding:7px 20px; border-radius:7px; cursor:pointer; transition:all .12s; }
-			.da-seg-btn.is-active { background:#fff; color:#1f2937; box-shadow:0 1px 2px rgba(0,0,0,.10); }
 		';
 	}
 
@@ -223,6 +220,14 @@ class DEVDALYT_Admin {
 		}
 
 		self::maybe_sync_remote_connection();
+		// Entitlement freshness on its own short gate: a plan change (upgrade OR downgrade)
+		// must show on the First-Party row within minutes, not the 15-min connection cadence
+		// or the day-long verdict cache. One cheap GET, admins-only, this screen only;
+		// fp_entitlement() makes no request at all while the site is unconnected.
+		if ( false === get_transient( 'devdalyt_fp_ent_sync' ) ) {
+			set_transient( 'devdalyt_fp_ent_sync', 1, 2 * MINUTE_IN_SECONDS );
+			DEVDALYT_Tracker::fp_entitlement( true );
+		}
 		$connected   = DEVDALYT_Analytics::is_connected();
 		$account_id  = (string) get_option( 'devdcorev1_account_id', '' );
 		$dashboard   = (string) get_option( 'devdalyt_dashboard_url', DEVDALYT_DEFAULT_DASHBOARD_URL );
@@ -274,6 +279,9 @@ class DEVDALYT_Admin {
 						<?php if ( $connected ) : ?>
 							<a class="dd-btn-primary" href="<?php echo esc_url( $dashboard ); ?>" target="_blank" rel="noopener">View Full Analytics</a>
 						<?php endif; ?>
+						<a class="da-bug-btn" href="<?php echo esc_url( 'https://devdome.com/report-bug?plugin=devdome-analytics&v=' . DEVDALYT_VERSION ); ?>" target="_blank" rel="noopener noreferrer" title="Report a bug" style="width:36px;height:36px;border-radius:50px;border:1px solid #dadce0;background:#fff;display:grid;place-items:center;color:#5f6368;text-decoration:none;">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>
+						</a>
 					</div>
 				</div>
 				<div class="dd-tabs max-w-5xl" style="margin:0;border-bottom:0;" role="tablist">
@@ -315,25 +323,14 @@ class DEVDALYT_Admin {
 							</p>
 							<?php endif; ?>
 
-							<div class="da-seg" style="display:inline-flex;background:#f3f4f6;border-radius:9px;padding:3px;margin-bottom:24px;">
-								<button type="button" class="da-seg-btn is-active" data-method="account">DevDome Account</button>
-								<button type="button" class="da-seg-btn" data-method="id">Account ID</button>
-							</div>
-
 							<div data-panel="account">
+								<style>.dd-cgo-btn:hover{background:#1d4ed8 !important;border-color:#1d4ed8 !important;}</style>
 								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0;">
 									<input type="hidden" name="action" value="devdalyt_connect_go">
 									<?php wp_nonce_field( 'devdalyt_connect_go' ); ?>
-									<button type="submit" class="dd-btn-primary" style="display:block;width:100%;text-align:center;padding:11px;font-size:14px;">Connect Via DevDome Account</button>
+									<button type="submit" class="dd-cgo-btn" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:600;border-radius:8px;padding:10px 20px;text-decoration:none;cursor:pointer;line-height:1;white-space:nowrap;transition:.12s;color:#fff;background:#2563eb;border:1px solid #2563eb;box-shadow:0 4px 10px -3px rgba(37,99,235,.5);">Connect your DevDome account</button>
 								</form>
 								<p class="description" style="margin:12px 0 0;">Opens devdome.com to sign in, then links this site automatically.</p>
-							</div>
-
-							<div data-panel="id" style="display:none;text-align:left;">
-								<label class="dd-opt" style="display:block;font-weight:600;margin-bottom:6px;">DevDome Account ID</label>
-								<input type="text" id="da-account-id" class="dd-input" autocomplete="off" placeholder="DD12345678" value="<?php echo esc_attr( $account_id ); ?>" style="width:100%;margin-bottom:10px;">
-								<button type="button" class="dd-btn-primary" id="da-connect" style="width:100%;">Connect</button>
-								<p class="description" style="margin:10px 0 0;">Find it at <a href="<?php echo esc_url( $account_url ); ?>" target="_blank" rel="noopener">devdome.com</a> (Account &rarr; Account ID).</p>
 							</div>
 						</div>
 					</section>
@@ -412,26 +409,45 @@ class DEVDALYT_Admin {
 							<?php
 							$state         = self::build_state();
 							$switch_values = $state['settings'];
+							$fp_connected  = ! empty( $state['connected'] );
 							$fp_allowed    = ! empty( $switch_values['first_party_allowed'] );
 							$fp_authfail   = ! empty( $switch_values['first_party_auth_failed'] );
 							foreach ( self::SWITCHES as $sw ) :
 								list( $key, $label, $desc ) = $sw;
-								$on = ! empty( $switch_values[ $key ] ); ?>
-								<tr>
-									<th><?php echo esc_html( $label ); ?></th>
-									<td>
-										<label class="dd-opt"><input type="checkbox" class="dd-check" data-setting="<?php echo esc_attr( $key ); ?>" <?php checked( $on ); ?>> Enable</label>
-										<p class="description"><?php echo esc_html( $desc ); ?></p>
-										<?php
-										// Informational upsell only, and only for this one service feature:
-										// the switch stays usable, nothing is blocked, and all other
-										// tracking is unaffected on every plan.
-										if ( 'first_party' === $key && ! $fp_allowed ) : ?>
-											<p class="description">
+								$on     = ! empty( $switch_values[ $key ] );
+								$frozen = ( 'first_party' === $key && ( ! $fp_connected || ! $fp_allowed ) ); ?>
+								<?php
+								// Service entitlement gate (Pro and up): the reason sits in its own
+								// full-width strip ABOVE the frozen row, never inside the value cell.
+								if ( $frozen && ! $fp_connected ) : ?>
+									<tr>
+										<td colspan="2" style="padding:20px 0 16px;">
+											<style>.dd-cgo-btn:hover{background:#1d4ed8 !important;border-color:#1d4ed8 !important;}</style>
+											<div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;">
+												<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0;">
+													<input type="hidden" name="action" value="devdalyt_connect_go">
+													<?php wp_nonce_field( 'devdalyt_connect_go' ); ?>
+													<button type="submit" class="dd-cgo-btn" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:600;border-radius:8px;padding:10px 20px;text-decoration:none;cursor:pointer;line-height:1;white-space:nowrap;transition:.12s;color:#fff;background:#2563eb;border:1px solid #2563eb;box-shadow:0 4px 10px -3px rgba(37,99,235,.5);"><?php esc_html_e( 'Connect your DevDome account', 'devdome-analytics' ); ?></button>
+												</form>
+												<span style="font-size:13px;color:#6b7280;"><?php esc_html_e( 'Requires a DevDome account.', 'devdome-analytics' ); ?></span>
+											</div>
+										</td>
+									</tr>
+								<?php elseif ( $frozen ) : ?>
+									<tr>
+										<td colspan="2" style="padding:20px 0 16px;">
+											<p style="margin:0;font-size:13px;color:#6b7280;">
 												<?php esc_html_e( 'Included in the Pro plan and above.', 'devdome-analytics' ); ?>
 												<a href="https://devdome.com/pricing/" target="_blank" rel="noopener"><?php esc_html_e( 'See plans', 'devdome-analytics' ); ?></a>
 											</p>
-										<?php endif; ?>
+										</td>
+									</tr>
+								<?php endif; ?>
+								<tr<?php echo $frozen ? ' style="opacity:.5;pointer-events:none;"' : ''; ?>>
+									<th><?php echo esc_html( $label ); ?></th>
+									<td>
+										<label class="dd-opt"><input type="checkbox" class="dd-check" data-setting="<?php echo esc_attr( $key ); ?>" <?php checked( $on ); ?><?php disabled( $frozen ); ?>> Enable</label>
+										<p class="description"><?php echo esc_html( $desc ); ?></p>
 										<?php if ( 'first_party' === $key && $fp_authfail ) : ?>
 											<p class="description" style="color:#b91c1c;">
 												<?php esc_html_e( 'DevDome rejected this site\'s credentials, so First-Party Delivery was switched off. Disconnect and reconnect the site, then enable it again.', 'devdome-analytics' ); ?>
@@ -460,7 +476,7 @@ class DEVDALYT_Admin {
 					<footer class="dd-footer">
 						<div class="dd-footer-inner">
 							<div class="dd-footer-actions">
-								<button type="button" class="dd-btn-primary" id="da-save">Save settings</button>
+								<button type="button" class="dd-btn-primary" id="da-save" style="gap:8px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>Save Settings</button>
 								<span id="da-saved-note" style="display:none;color:#059669;font-weight:600;font-size:13px;">Saved.</span>
 							</div>
 						</div>

@@ -20,7 +20,7 @@ if (defined('DEVDCOREV1_LOADED')) {
     return; // a higher/equal version already loaded the library
 }
 define('DEVDCOREV1_LOADED', true);
-define('DEVDCOREV1_VERSION', '1.4.8');
+define('DEVDCOREV1_VERSION', '1.5.7');
 
 if (!defined('DEVDCOREV1_FEED_ENDPOINT')) {
     define('DEVDCOREV1_FEED_ENDPOINT', 'https://api.devdome.com/bot-protection');
@@ -270,8 +270,9 @@ if (!function_exists('devdcorev1_get_feeds')) {
     {
         foreach (array('HTTP_CF_CONNECTING_IP', 'REMOTE_ADDR') as $h) {
             if (!empty($_SERVER[$h])) {
-                // FILTER_VALIDATE_IP is the sanitizer: anything that is not a literal IP is discarded.
-                $ip = filter_var(trim((string) wp_unslash($_SERVER[$h])), FILTER_VALIDATE_IP);
+                // FILTER_VALIDATE_IP is the real sanitizer here: anything that is not a literal
+                // IP is discarded. sanitize_text_field() runs first so the read is unambiguous.
+                $ip = filter_var(trim(sanitize_text_field(wp_unslash($_SERVER[$h]))), FILTER_VALIDATE_IP);
                 if (false !== $ip) {
                     return $ip;
                 }
@@ -302,7 +303,7 @@ if (!function_exists('devdcorev1_get_feeds')) {
         // TCP peer) collapses into the shared '' bucket, which is still rate-limited.
         $bucket_ip = (defined('DEVDCOREV1_TRUST_CF_IP') && DEVDCOREV1_TRUST_CF_IP)
             ? $ip
-            : (string) filter_var(isset($_SERVER['REMOTE_ADDR']) ? trim((string) wp_unslash($_SERVER['REMOTE_ADDR'])) : '', FILTER_VALIDATE_IP);
+            : (string) filter_var(isset($_SERVER['REMOTE_ADDR']) ? trim(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR']))) : '', FILTER_VALIDATE_IP);
         $key = 'devdcorev1_beacon_rate_' . md5($bucket_ip) . '_' . (int) floor(time() / 60);
         $n = (int) get_transient($key);
         if ($n >= 120) {
@@ -452,5 +453,10 @@ if (!function_exists('devdcorev1_get_feeds')) {
     require_once __DIR__ . '/hub.php';
     require_once __DIR__ . '/hub-account.php';
     require_once __DIR__ . '/hub-report.php';
-    require_once __DIR__ . '/hub-install.php';
+    // Absent from the WordPress.org build (.wporg-strip): a wp.org-distributed
+    // plugin must never install or activate other plugins on the user's behalf, so the
+    // hub links out to the product page instead (hub.php falls back when absent).
+    if (file_exists(__DIR__ . '/hub-install.php')) {
+        require_once __DIR__ . '/hub-install.php';
+    }
 }
