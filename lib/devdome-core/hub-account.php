@@ -54,10 +54,16 @@ if (!function_exists('devdcorev1_connection_state')) {
         if ('' === $site) {
             $site = (string) wp_parse_url(home_url(), PHP_URL_HOST);
         }
-        $resp = wp_remote_get(
-            add_query_arg(array('site' => $site, 'token' => $token), 'https://api.devdome.com/plugin/account'),
-            array('timeout' => 8)
-        );
+        // The site token is a long-lived secret: it travels in the Authorization header of a
+        // POST, never in a URL (query strings end up in proxy, CDN and server logs). Core 1.6.0.
+        $resp = wp_remote_post('https://api.devdome.com/plugin/account', array(
+            'timeout' => 8,
+            'headers' => array(
+                'Content-Type'  => 'application/json',
+                'Authorization' => 'Bearer ' . $token,
+            ),
+            'body'    => wp_json_encode(array('site' => $site)),
+        ));
         if (is_wp_error($resp)) {
             set_transient('devdcorev1_conn_checked', 1, 10 * MINUTE_IN_SECONDS); // outage: keep last known
             return $state;
@@ -113,6 +119,9 @@ function devdcorev1_hub_handle_connect_go()
     check_admin_referer('devdcorev1_connect_go');
     update_option('devdcorev1_connect_started', time(), false);
     $tools = admin_url('admin.php?page=' . (defined('DEVDCOREV1_TOOLS_MENU_SLUG') ? DEVDCOREV1_TOOLS_MENU_SLUG : 'devdome-tools'));
+    // Optional `return`: the plugin screen the user came from, shown again once the connect
+    // completes (1.5.9). Same-site URLs only (wp_validate_redirect); anything else = the hub.
+    $return = isset($_GET['return']) ? wp_validate_redirect(esc_url_raw(wp_unslash($_GET['return'])), '') : '';
     // Auto-provision the suite identity so connecting is one click (mirrors the plugins'
     // activation provisioning; covers a suite where no plugin has provisioned it yet).
     $site = (string) get_option('devdcorev1_site_id', '');
@@ -145,6 +154,9 @@ function devdcorev1_hub_handle_connect_go()
     }
     $rt = sanitize_key((string) $data['request_token']);
     set_transient('devdcorev1_connrt_' . $rt, (string) $data['nonce'], 600);
+    if ('' !== $return) {
+        set_transient('devdcorev1_connret_' . $rt, $return, 600);
+    }
     $account_url = rtrim((string) apply_filters('devdcorev1_account_url', 'https://devdome.com'), '/');
     wp_redirect($account_url . '/connect/?' . http_build_query(array('rt' => $rt))); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- fixed first-party host, never user input.
     exit;
@@ -176,6 +188,8 @@ function devdcorev1_hub_maybe_complete_connect()
         exit;
     }
     delete_transient('devdcorev1_connrt_' . $rt);
+    $back = get_transient('devdcorev1_connret_' . $rt);
+    delete_transient('devdcorev1_connret_' . $rt);
     $site  = (string) get_option('devdcorev1_site_id', '');
     $token = (string) get_option('devdcorev1_site_token', '');
     $resp  = wp_remote_post('https://analytics.devdome.com/api/plugin/connect/claim', array(
@@ -201,7 +215,8 @@ function devdcorev1_hub_maybe_complete_connect()
     delete_option('devdcorev1_conn_state');
     delete_transient('devdcorev1_conn_checked');
     devdcorev1_connection_state(true); // verify + cache now so the UI lands already-connected
-    wp_safe_redirect($tools);
+    // Back to the screen the user connected from (a plugin's own page), else the hub.
+    wp_safe_redirect((is_string($back) && '' !== $back) ? $back : $tools);
     exit;
 }
 add_action('admin_init', 'devdcorev1_hub_maybe_complete_connect');
@@ -233,9 +248,9 @@ if (!function_exists('devdcorev1_serve_connect_proof')) {
 }
 
 /**
- * Handle the hub Disconnect: unlink the site from the account server-side (token-authenticated;
- * the site token never leaves WordPress), then clear every local connect artifact so the
- * verified state flips to disconnected everywhere.
+ * Handle the hub Disconnect: unlink the site from the account server-side (authenticated by
+ * sending the site id + site token to the DevDome API), then clear every local connect
+ * artifact so the verified state flips to disconnected everywhere.
  */
 function devdcorev1_hub_handle_account()
 {

@@ -46,8 +46,89 @@ function devdcorev1_hub_catalog()
         'devdome-admin-cleaner'    => array('name' => 'Admin Cleaner',    'icon' => 'dashicons-hidden',      'desc' => 'Hide admin nags, declutter the dashboard &amp; create safer client screens.', 'get_url' => 'https://devdome.com/admin-cleaner',    'position' => 90,  'wporg_slug' => '', 'listed' => false, 'plugin_file' => 'devdome-admin-cleaner/devdome-admin-cleaner.php'),
         'devdome-backup-migration' => array('name' => 'Backup &amp; Recovery', 'icon' => 'dashicons-backup', 'desc' => 'Reversible updates: a restore point, verify &amp; auto-rollback on every update.', 'get_url' => 'https://devdome.com/backup-migration', 'position' => 100, 'wporg_slug' => '', 'listed' => false, 'plugin_file' => 'devdome-backup-migration/devdome-backup-migration.php'),
     );
-    // Filterable so the "available" list can later come from api.devdome.com (this stays the offline fallback).
+    // The live list comes from devdome.com (names, descriptions, links, logos, wp.org slugs) so an
+    // old bundled core still shows the current plugin lineup. The list above is the offline fallback.
+    foreach (devdcorev1_hub_remote_catalog() as $slug => $row) {
+        $list[$slug] = isset($list[$slug]) && is_array($list[$slug]) ? array_merge($list[$slug], $row) : $row;
+    }
     return apply_filters('devdcorev1_hub_catalog', $list);
+}
+
+/** Where the live catalog lives. A plain JSON file, fetched at most once every 12 hours. */
+function devdcorev1_hub_catalog_url()
+{
+    return 'https://devdome.com/wp-plugins/catalog.json';
+}
+
+/**
+ * Remote catalog rows keyed by slug (sanitized), or an empty array. Cached in a site transient for
+ * 12 hours; a failed fetch is cached for 1 hour so a slow or unreachable devdome.com never delays
+ * every admin page load. Only the core version is sent (custom user agent), no site data.
+ */
+function devdcorev1_hub_remote_catalog()
+{
+    static $memo = null;
+    if (is_array($memo)) {
+        return $memo;
+    }
+    $cached = get_site_transient('devdcorev1_hub_catalog_remote');
+    if (is_array($cached)) {
+        return $memo = $cached;
+    }
+    $rows = array();
+    $res = wp_remote_get(devdcorev1_hub_catalog_url(), array(
+        'timeout'    => 4,
+        'user-agent' => 'DevDome-Core/' . (defined('DEVDCOREV1_VERSION') ? DEVDCOREV1_VERSION : '0'),
+    ));
+    if (!is_wp_error($res) && (int) wp_remote_retrieve_response_code($res) === 200) {
+        $data = json_decode((string) wp_remote_retrieve_body($res), true);
+        if (is_array($data) && isset($data['plugins']) && is_array($data['plugins'])) {
+            foreach ($data['plugins'] as $slug => $row) {
+                $slug = (string) $slug;
+                if (!preg_match('/^devdome-[a-z0-9-]{2,40}$/', $slug) || !is_array($row)) {
+                    continue;
+                }
+                $rows[$slug] = devdcorev1_hub_sanitize_catalog_row($row);
+            }
+        }
+    }
+    set_site_transient('devdcorev1_hub_catalog_remote', $rows, $rows ? 12 * HOUR_IN_SECONDS : HOUR_IN_SECONDS);
+    return $memo = $rows;
+}
+
+/** Allow-list every field of a remote catalog row; anything unexpected is dropped. */
+function devdcorev1_hub_sanitize_catalog_row($row)
+{
+    $out = array();
+    if (isset($row['name']))     { $out['name'] = sanitize_text_field(substr((string) $row['name'], 0, 60)); }
+    if (isset($row['desc']))     { $out['desc'] = esc_html(sanitize_text_field(substr((string) $row['desc'], 0, 200))); }
+    if (isset($row['position'])) { $out['position'] = (int) $row['position']; }
+    if (isset($row['version']) && preg_match('/^[0-9][0-9.]{0,11}$/', (string) $row['version'])) { $out['version'] = (string) $row['version']; }
+    if (isset($row['listed']))   { $out['listed'] = !empty($row['listed']); }
+    if (isset($row['get_url'])) {
+        $u = esc_url_raw((string) $row['get_url']);
+        if (strpos($u, 'https://devdome.com/') === 0 || strpos($u, 'https://wordpress.org/plugins/') === 0) {
+            $out['get_url'] = $u;
+        }
+    }
+    if (isset($row['wporg_slug']) && preg_match('/^[a-z0-9-]{0,60}$/', (string) $row['wporg_slug'])) {
+        $out['wporg_slug'] = (string) $row['wporg_slug'];
+    }
+    if (isset($row['plugin_file']) && preg_match('#^[a-z0-9-]+/[a-z0-9-]+\.php$#', (string) $row['plugin_file'])) {
+        $out['plugin_file'] = (string) $row['plugin_file'];
+    }
+    if (isset($row['logo'])) {
+        $attrs = array('d' => true, 'cx' => true, 'cy' => true, 'r' => true, 'rx' => true, 'ry' => true, 'x' => true, 'y' => true,
+            'x1' => true, 'y1' => true, 'x2' => true, 'y2' => true, 'width' => true, 'height' => true, 'points' => true,
+            'fill' => true, 'stroke' => true, 'stroke-width' => true, 'stroke-linecap' => true, 'stroke-linejoin' => true);
+        $logo = wp_kses(substr((string) $row['logo'], 0, 2000), array(
+            'path' => $attrs, 'circle' => $attrs, 'rect' => $attrs, 'line' => $attrs, 'polyline' => $attrs, 'polygon' => $attrs, 'ellipse' => $attrs,
+        ));
+        if (trim($logo) !== '') {
+            $out['logo'] = $logo;
+        }
+    }
+    return $out;
 }
 
 /** Health-score weight per slug — HUB-owned (a provider can't vote up its own importance). */
@@ -82,6 +163,7 @@ function devdcorev1_hub_registry()
         $live = array();
     }
     $catalog = devdcorev1_hub_catalog();
+    $remote_cat = devdcorev1_hub_remote_catalog();
 
     $slugs = array_unique(array_merge(array_keys($catalog), array_keys($live)));
     $rows = array();
@@ -100,7 +182,8 @@ function devdcorev1_hub_registry()
         $rows[] = array(
             'slug'      => (string) $slug,
             'name'      => isset($d['name']) ? (string) $d['name'] : (string) $slug,
-            'desc'      => isset($d['desc']) ? (string) $d['desc'] : '',
+            // The live listing copy (remote catalog) wins over what the plugin registered about itself.
+            'desc'      => (isset($remote_cat[$slug]['desc']) && $remote_cat[$slug]['desc'] !== '') ? (string) $remote_cat[$slug]['desc'] : (isset($d['desc']) ? (string) $d['desc'] : ''),
             'icon'      => isset($d['icon']) ? (string) $d['icon'] : 'dashicons-screenoptions',
             'position'  => isset($d['position']) ? (int) $d['position'] : 500, // never 0 (would jump above Overview)
             'installed' => $installed,
@@ -390,10 +473,6 @@ function devdcorev1_hub_render_default()
             $update_n++;
         }
     }
-    $score = $health['score'];
-    $ring_pct = ($score === null) ? 0 : max(0, min(100, (int) $score));
-    $ring_off = 213.6 - (213.6 * $ring_pct / 100); // r=34 circumference ~213.6
-
     // Connect state (server-verified via the site token, cached — never bare local options).
     // Rendering makes no remote call until an explicit connect action has been recorded (see
     // devdcorev1_connection_state). The Connect button posts to admin-post so the opt-in is a
@@ -457,47 +536,34 @@ function devdcorev1_hub_render_default()
                 </div>
             <?php endif; ?>
 
-            <!-- summary: health + connected account in ONE card -->
+            <!-- Suite health ring REMOVED (owner 2026-08-20): issues live on the
+                 plugin rows; the card now exists only to carry the account row. -->
+            <?php if ($connected) : ?>
             <div class="ddh-sum">
-                <div class="ddh-sum-score">
-                    <div class="ddh-ring">
-                        <svg width="80" height="80" viewBox="0 0 80 80">
-                            <circle cx="40" cy="40" r="34" fill="none" stroke="#e8eef9" stroke-width="9"/>
-                            <?php if ($score !== null) : ?>
-                            <circle cx="40" cy="40" r="34" fill="none" stroke="#2563eb" stroke-width="9" stroke-linecap="round" stroke-dasharray="213.6" stroke-dashoffset="<?php echo esc_attr($ring_off); ?>"/>
-                            <?php endif; ?>
-                        </svg>
-                        <div class="ddh-ring-txt"><b><?php echo $score === null ? '&mdash;' : (int) $score; ?></b><span>Health</span></div>
-                    </div>
-                    <div class="ddh-sum-label">
-                        <h2>Suite health</h2>
-                        <p><?php if ($score === null) : ?>Install <strong style="color:#2563eb;">Site Monitor</strong> for a full score<?php else : ?>From your <span class="gd"><?php echo (int) $active_n; ?> active</span> plugins<?php endif; ?></p>
-                    </div>
-                </div>
-                <?php if ($connected) : ?>
                 <div class="ddh-sum-acct">
-                    <span class="ddh-ci on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+                    <span class="ddh-ci">DD</span>
                     <div class="ddh-cbody"><strong>Connected to your DevDome account</strong><span><?php
                         $ddh_plan = !empty($conn_state['plan']) ? ' ' . ucfirst((string) $conn_state['plan']) . ' plan.' : '';
                         echo esc_html(($conn_state['email'] !== '' ? 'Signed in as ' . $conn_state['email'] . ($conn_state['account_id'] !== '' ? ' (' . $conn_state['account_id'] . ').' : '.') : 'Email alerts are connected to your DevDome account.') . $ddh_plan);
                     ?></span></div>
-                    <form method="post" action="" style="margin:0 0 0 auto;">
+                    <span class="ddh-st ok ddh-connpill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+                    <form method="post" action="" style="margin:0;">
                         <?php wp_nonce_field('devdcorev1_account', '_ddacct'); ?>
                         <button type="submit" name="devdcorev1_disconnect" value="1" class="ddh-btn ddh-btn-ghost">Disconnect</button>
                     </form>
                 </div>
-                <?php endif; ?>
             </div>
+            <?php endif; ?>
 
             <!-- active -->
-            <div class="ddh-sec"><h3>Active</h3><span class="ddh-count"><?php echo (int) $active_n; ?></span>
+            <div class="ddh-sec"><h3>Active plugins</h3><span class="ddh-count"><?php echo (int) $active_n; ?></span>
                 <?php if ($update_n > 0) :
                     $upd_all = wp_nonce_url(self_admin_url('update-core.php'), ''); ?>
-                    <a class="ddh-btn ddh-btn-ghost ddh-btn-sm ddh-updall" href="<?php echo esc_url(self_admin_url('update-core.php')); ?>"><?php echo $ic_update; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>Update all (<?php echo (int) $update_n; ?>)</a>
+                    <a class="ddh-btn ddh-btn-ghost ddh-btn-sm ddh-updall" data-dd-updall="1" href="<?php echo esc_url(self_admin_url('update-core.php')); ?>"><?php echo $ic_update; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>Update all (<?php echo (int) $update_n; ?>)</a>
                 <?php endif; ?>
             </div>
             <?php if (empty($active)) : ?>
-                <div class="ddh-empty">No DevDome plugins active yet. Add one from <strong>More tools</strong> below.</div>
+                <div class="ddh-empty">No DevDome plugins active yet. Add one from <strong>Worth trying</strong> below.</div>
             <?php else : ?>
             <div class="ddh-list">
                 <?php foreach ($active as $r) :
@@ -510,19 +576,21 @@ function devdcorev1_hub_render_default()
                     ?>
                     <?php if ($has) : ?><details class="ddh-row"><summary class="ddh-rsum"><?php else : ?><div class="ddh-row"><div class="ddh-rsum"><?php endif; ?>
                         <span class="ddh-logo"><?php echo devdcorev1_hub_logo_svg($r['slug']); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span>
-                        <div class="ddh-rid">
-                            <div class="ddh-rname"><?php echo esc_html($r['name']); ?></div>
-                            <div class="ddh-rver">v<?php echo esc_html($r['version'] ? $r['version'] : '1.0'); ?><?php if ($new_ver !== '') : ?> <span class="ddh-up">&rarr; <?php echo esc_html($new_ver); ?></span><?php if ($upd_url) : ?><a class="ddh-upbtn" href="<?php echo esc_url($upd_url); ?>" onclick="event.stopPropagation()"><?php echo $ic_update; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>Update</a><?php endif; ?><?php endif; ?></div>
-                        </div>
+                        <div class="ddh-rid"><div class="ddh-rmain"><div class="ddh-rline">
+                            <div class="ddh-rname"><?php echo esc_html(strpos($r['name'], 'DevDome') === 0 ? $r['name'] : 'DevDome ' . $r['name']); ?></div>
+                            <div class="ddh-rver">v<?php echo esc_html($r['version'] ? $r['version'] : '1.0'); ?><?php if ($new_ver !== '') : ?> <span class="ddh-up">&rarr; v<?php echo esc_html($new_ver); ?></span><?php if ($upd_url) : ?><a class="ddh-upbtn" href="<?php echo esc_url($upd_url); ?>" data-dd-plugin="<?php echo esc_attr($pf); ?>" data-dd-ver="<?php echo esc_attr($new_ver); ?>" data-dd-nonce="<?php echo esc_attr(wp_create_nonce('updates')); ?>" onclick="event.stopPropagation()"><?php echo $ic_update; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>Update</a><?php endif; ?><?php endif; ?></div>
+                        </div><?php if (!empty($r['desc'])) : ?><div class="ddh-rsub"><?php echo esc_html(wp_strip_all_tags($r['desc'])); ?></div><?php endif; ?></div></div>
                         <?php if ($has) : ?>
-                            <span class="ddh-st warn"><span class="dot"></span><?php echo (int) count($r_issues); ?> issue<?php echo count($r_issues) === 1 ? '' : 's'; ?><span class="caret"><?php echo $ic_caret; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span></span>
+                            <span class="ddh-st warn"><span class="dot"></span><?php echo (int) count($r_issues); ?> Issue<?php echo count($r_issues) === 1 ? '' : 's'; ?><span class="caret"><?php echo $ic_caret; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span></span>
                         <?php else : ?>
-                            <span class="ddh-st ok"><?php echo $ic_check; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>No issues</span>
+                            <span class="ddh-st ok"><?php echo $ic_check; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>No Issues</span>
                         <?php endif; ?>
+                        <?php if (!empty($r['get_url'])) : ?><a class="ddh-btn ddh-btn-ghost ddh-docs" href="<?php echo esc_url($r['get_url']); ?>" target="_blank" rel="noopener" onclick="event.stopPropagation()">Docs</a><?php endif; ?>
                         <?php if ($open_url) : ?><a class="ddh-btn ddh-btn-ghost" href="<?php echo esc_url($open_url); ?>" onclick="event.stopPropagation()">Open <?php echo $ic_arrow; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></a><?php endif; ?>
                     <?php if ($has) : ?></summary><div class="ddh-drop">
                         <?php foreach ($r_issues as $iss) : ?>
-                            <div class="ddh-iss"><b><?php echo esc_html(isset($iss['problem']) ? $iss['problem'] : 'Needs attention'); ?></b><?php if (!empty($iss['fix'])) : ?><span><?php echo esc_html($iss['fix']); ?></span><?php elseif (!empty($iss['why_it_matters'])) : ?><span><?php echo esc_html($iss['why_it_matters']); ?></span><?php endif; ?></div>
+                            <?php $fix_url = !empty($iss['href']) ? (string) $iss['href'] : $open_url; ?>
+                            <div class="ddh-iss"><div class="ddh-iss-txt"><b><?php echo esc_html(isset($iss['problem']) ? $iss['problem'] : 'Needs attention'); ?></b><?php if (!empty($iss['fix'])) : ?><span><?php echo esc_html($iss['fix']); ?></span><?php elseif (!empty($iss['why_it_matters'])) : ?><span><?php echo esc_html($iss['why_it_matters']); ?></span><?php endif; ?></div><?php if ($fix_url) : ?><a class="ddh-btn ddh-btn-solid ddh-btn-sm ddh-fix" href="<?php echo esc_url($fix_url); ?>">Fix <?php echo $ic_arrow; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></a><?php endif; ?></div>
                         <?php endforeach; ?>
                     </div></details><?php else : ?></div></div><?php endif; ?>
                 <?php endforeach; ?>
@@ -531,16 +599,17 @@ function devdcorev1_hub_render_default()
 
             <!-- inactive -->
             <?php if (!empty($inactive)) : ?>
-                <div class="ddh-sec"><h3>Inactive</h3><span class="ddh-count"><?php echo (int) count($inactive); ?></span></div>
+                <div class="ddh-sec"><h3>Inactive plugins</h3><span class="ddh-count"><?php echo (int) count($inactive); ?></span></div>
                 <div class="ddh-list">
                     <?php foreach ($inactive as $r) :
                         $pf = $r['plugin_file'];
-                        $act_url = ($pf && $can_deactivate) ? wp_nonce_url(self_admin_url('plugins.php?action=activate&plugin=' . rawurlencode($pf)), 'activate-plugin_' . $pf) : '';
+                        $act_url = ($pf && $can_deactivate) ? wp_nonce_url(add_query_arg(array('page' => DEVDCOREV1_TOOLS_MENU_SLUG, 'devdcorev1_hub_activate' => $r['slug']), admin_url('admin.php')), 'devdcorev1_hub_activate_' . $r['slug']) : '';
                         ?>
                         <div class="ddh-row inact"><div class="ddh-rsum">
                             <span class="ddh-logo"><?php echo devdcorev1_hub_logo_svg($r['slug']); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span>
-                            <div class="ddh-rid"><div class="ddh-rname"><?php echo esc_html($r['name']); ?></div><?php if ($r['version']) : ?><div class="ddh-rver">v<?php echo esc_html($r['version']); ?></div><?php endif; ?></div>
+                            <div class="ddh-rid"><div class="ddh-rmain"><div class="ddh-rline"><div class="ddh-rname"><?php echo esc_html(strpos($r['name'], 'DevDome') === 0 ? $r['name'] : 'DevDome ' . $r['name']); ?></div><?php if ($r['version']) : ?><div class="ddh-rver">v<?php echo esc_html($r['version']); ?></div><?php endif; ?></div><?php if (!empty($r['desc'])) : ?><div class="ddh-rsub"><?php echo esc_html(wp_strip_all_tags($r['desc'])); ?></div><?php endif; ?></div></div>
                             <span class="ddh-st off"><span class="odot"></span>Inactive</span>
+                            <?php if (!empty($r['get_url'])) : ?><a class="ddh-btn ddh-btn-ghost ddh-docs" href="<?php echo esc_url($r['get_url']); ?>" target="_blank" rel="noopener" onclick="event.stopPropagation()">Docs</a><?php endif; ?>
                             <?php if ($act_url) : ?><a class="ddh-btn ddh-btn-solid" href="<?php echo esc_url($act_url); ?>"><?php echo $ic_power; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>Activate</a><?php endif; ?>
                         </div></div>
                     <?php endforeach; ?>
@@ -549,13 +618,14 @@ function devdcorev1_hub_render_default()
 
             <!-- available -->
             <?php if (!empty($available)) : ?>
-                <div class="ddh-sec"><h3>More tools to add</h3><span class="ddh-count"><?php echo (int) count($available); ?></span></div>
+                <div class="ddh-sec"><h3>Worth trying</h3><span class="ddh-count"><?php echo (int) count($available); ?></span></div>
                 <div class="ddh-list">
                     <?php foreach ($available as $r) : ?>
                         <div class="ddh-row avail"><div class="ddh-rsum">
                             <span class="ddh-logo"><?php echo devdcorev1_hub_logo_svg($r['slug']); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span>
-                            <div class="ddh-rid"><div class="ddh-rname"><?php echo esc_html($r['name']); ?></div><div class="ddh-rsub"><?php echo esc_html(wp_strip_all_tags($r['desc'])); ?></div></div>
+                            <div class="ddh-rid"><div class="ddh-rmain"><div class="ddh-rline"><div class="ddh-rname"><?php echo esc_html(strpos($r['name'], 'DevDome') === 0 ? $r['name'] : 'DevDome ' . $r['name']); ?></div><?php if (!empty($r['version'])) : ?><div class="ddh-rver">v<?php echo esc_html($r['version']); ?></div><?php endif; ?></div><div class="ddh-rsub"><?php echo esc_html(wp_strip_all_tags($r['desc'])); ?></div></div></div>
                             <span class="ddh-st off"><span class="odot"></span>Not installed</span>
+                            <?php if (!empty($r['get_url'])) : ?><a class="ddh-btn ddh-btn-ghost ddh-docs" href="<?php echo esc_url($r['get_url']); ?>" target="_blank" rel="noopener" onclick="event.stopPropagation()">Docs</a><?php endif; ?>
                             <?php
                             if (function_exists('devdcorev1_hub_install_actions')) {
                                 // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- esc_url-built anchor HTML.
@@ -614,13 +684,15 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-btn-solid:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
         .dd-app .ddh-btn-sm{padding:6px 12px;font-size:12px}
         .dd-app .ddh-head{display:flex;align-items:center;gap:14px;margin-bottom:24px}
-        .dd-app .ddh-brand{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 8px 18px -6px rgba(37,99,235,.55);flex:none;color:#fff;font-weight:800;letter-spacing:-1px;font-size:17px}
+        .dd-app .ddh-brand{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 7px 15px -6px rgba(37,99,235,.6);flex:none;color:#fff;font-weight:800;letter-spacing:-.8px;font-size:14px}
         .dd-app .ddh-htt h1{margin:0;font-size:21px;font-weight:800;letter-spacing:-.02em;color:#0f172a}
         .dd-app .ddh-htt p{margin:3px 0 0;font-size:13.5px;color:#475569;font-weight:450;line-height:1.45}
         .dd-app .ddh-conn{display:flex;align-items:center;gap:16px;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin-bottom:24px;box-shadow:0 1px 2px rgba(0,0,0,.05);position:relative}
         .dd-app .ddh-conn.is-on{border-color:#a7f3d0;background:#f0fdf6}
         .dd-app .ddh-ci{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:12px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 7px 15px -6px rgba(37,99,235,.6);flex:none;color:#fff;font-weight:800;letter-spacing:-1px;font-size:18px}
         .dd-app .ddh-conn.is-on .ddh-ci{background:#10b981;box-shadow:none}
+        .dd-app .ddh-st.ok.ddh-connpill{margin-left:auto;color:#15803d;background:#ecfdf5;border:1px solid #bbe7d4;padding:8px 14px 8px 12px;font-size:13px;line-height:1;gap:7px}
+        .dd-app .ddh-st.ok.ddh-connpill svg{width:14px;height:14px;color:#15a34a}
         .dd-app .ddh-ci svg{width:23px;height:23px}
         .dd-app .ddh-cbody{flex:1;min-width:0}
         .dd-app .ddh-cbody strong{display:block;font-size:14.5px;font-weight:700;color:#0f172a}
@@ -646,9 +718,9 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-sum-label h2{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;color:#0f172a}
         .dd-app .ddh-sum-label p{margin:5px 0 0;font-size:12px;color:#8a94a6;line-height:1.5}
         .dd-app .ddh-sum-label .gd{color:#2563eb;font-weight:600}
-        .dd-app .ddh-sec{display:flex;align-items:center;gap:10px;margin:0 2px 13px}
-        .dd-app .ddh-sec h3{margin:0;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#8a94a6}
-        .dd-app .ddh-count{display:inline-flex;align-items:center;justify-content:center;min-width:21px;height:21px;padding:0 7px;border-radius:999px;background:#eaf1ff;color:#2563eb;font-size:11px;font-weight:800}
+        .dd-app .ddh-sec{display:flex;align-items:center;gap:10px;margin:0 2px 12px}
+        .dd-app .ddh-sec h3{margin:0;font-size:18px;font-weight:650;letter-spacing:-.015em;color:#111827}
+        .dd-app .ddh-count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 8px;border-radius:999px;background:#2563eb;color:#fff;font-size:12.5px;font-weight:800;line-height:1;letter-spacing:0;box-shadow:0 1px 2px rgba(37,99,235,.35)}
         .dd-app .ddh-updall{margin-left:auto}
         .dd-app .ddh-empty{border:1px dashed #cfe0ff;border-radius:12px;background:#fff;padding:18px;font-size:13px;color:#8a94a6;margin-bottom:28px}
         /* §14 card list: one white card, one row per tool. */
@@ -662,14 +734,18 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-rsum:hover{background:#fbfcff}
         .dd-app .ddh-logo{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;background:linear-gradient(150deg,#3b82f6,#2563eb 55%,#1d4ed8);box-shadow:0 6px 13px -6px rgba(37,99,235,.6);flex:none}
         .dd-app .ddh-logo svg{width:23px;height:23px;color:#fff}
-        .dd-app .ddh-rid{flex:1;min-width:0}
-        .dd-app .ddh-rname{font-size:14.5px;font-weight:700;letter-spacing:-.01em;color:#0f172a}
-        .dd-app .ddh-rver{font-size:11.5px;color:#aab2c2;font-weight:600;margin-top:3px}
+        .dd-app .ddh-rid{flex:1;min-width:0;display:flex;align-items:center;gap:12px}
+        .dd-app .ddh-rname{font-size:16px;font-weight:650;letter-spacing:-.012em;color:#0f172a}
+        .dd-app .ddh-rver{display:flex;align-items:center;gap:8px;font-size:14px;color:#374151;font-weight:700;white-space:nowrap}
         .dd-app .ddh-up{color:#2563eb;font-weight:700}
-        .dd-app .ddh-upbtn{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;color:#2563eb;background:#eaf1ff;border:1px solid #cfe0ff;border-radius:7px;padding:2px 8px;text-decoration:none;margin-left:8px;transition:.12s}
-        .dd-app .ddh-upbtn:hover{background:#2563eb;color:#fff;border-color:#2563eb}
-        .dd-app .ddh-upbtn svg{width:11px;height:11px}
-        .dd-app .ddh-rsub{font-size:12px;color:#8a94a6;font-weight:500;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .dd-app .ddh-upbtn{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:#fff;background:#dc2626;border:1px solid #dc2626;border-radius:8px;padding:5px 14px;text-decoration:none;margin-left:4px;transition:.12s}
+        .dd-app .ddh-upbtn:hover{background:#b91c1c;border-color:#b91c1c;color:#fff}
+        .dd-app .ddh-upbtn svg{width:13px;height:13px}
+        .dd-app .ddh-upbtn.is-loading{pointer-events:none;background:#dc2626;color:#fff}
+        .dd-app .ddh-upbtn .ddh-spin{width:11px;height:11px;border-color:rgba(255,255,255,.4);border-top-color:#fff}
+        .dd-app .ddh-upbtn.is-done{pointer-events:none;color:#059669;background:#ecfdf5;border-color:#bbe7d4}
+        .dd-app .ddh-upbtn.is-err{color:#dc2626;background:#fef2f2;border-color:#fecaca}
+        .dd-app .ddh-rsub{font-size:13px;line-height:1.45;color:#64748b;font-weight:500;margin-top:4px;white-space:normal;text-wrap:balance;max-width:620px;padding-right:12px}
         .dd-app .ddh-st{display:inline-flex;align-items:center;gap:7px;flex:none;font-size:12px;font-weight:600;border-radius:999px}
         .dd-app .ddh-st.warn{background:#fdf4e6;color:#c2740a;border:1px solid #f1dcb6;padding:6px 6px 6px 11px}
         .dd-app .ddh-st.ok{color:#8a94a6;padding:6px 4px 6px 0}
@@ -681,12 +757,19 @@ function devdcorev1_hub_inline_css()
         .dd-app .ddh-st .caret svg{width:15px;height:15px;display:block;color:#c08a2e}
         .dd-app details.ddh-row[open] .ddh-st .caret{transform:rotate(180deg)}
         .dd-app .ddh-drop{padding:2px 18px 16px 76px;background:#fcfdff}
-        .dd-app .ddh-iss{border:1px solid #f1dcb6;background:#fdf4e6;border-radius:10px;padding:11px 13px;margin-top:8px}
+        .dd-app .ddh-iss{display:flex;align-items:center;gap:14px;border:1px solid #f1dcb6;background:#fdf4e6;border-radius:10px;padding:11px 13px;margin-top:8px}
+        .dd-app .ddh-iss-txt{flex:1;min-width:0}
+        .dd-app .ddh-fix{flex:none;margin-left:auto;white-space:nowrap}
+        .dd-app .ddh-fix svg{width:13px;height:13px}
         .dd-app .ddh-iss b{display:block;font-size:12.5px;font-weight:700;color:#92560a}
         .dd-app .ddh-iss span{display:block;font-size:11.5px;color:#475569;margin-top:3px;line-height:1.45}
         .dd-app .ddh-row.inact .ddh-logo,.dd-app .ddh-row.avail .ddh-logo{background:#e9edf4;box-shadow:none}
         .dd-app .ddh-row.inact .ddh-logo svg,.dd-app .ddh-row.avail .ddh-logo svg{color:#9aa3b4}
-        .dd-app .ddh-row.inact .ddh-rname,.dd-app .ddh-row.avail .ddh-rname{color:#475569}
+        .dd-app .ddh-row.inact .ddh-rname{color:#475569}
+        .dd-app .ddh-rname{white-space:nowrap}
+        .dd-app .ddh-rmain{min-width:0;flex:1}
+        .dd-app .ddh-rline{display:flex;align-items:center;gap:12px}
+        .dd-app .ddh-docs{margin-right:2px}
         .dd-app .ddh-btn.is-loading{pointer-events:none;cursor:default;opacity:.92}
         .dd-app .ddh-spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:ddh-spin .6s linear infinite;flex:none}
         @keyframes ddh-spin{to{transform:rotate(360deg)}}
@@ -699,6 +782,19 @@ function devdcorev1_hub_inline_js()
 {
     return <<<'JS'
         (function(){
+            // Result notices (install / activate): drop the flag from the URL so a reload or a
+            // later visit never shows it again, then fade it out after a few seconds.
+            var notice = document.querySelector('.dd-app .dd-hub-connect[data-ddnotice]');
+            if (notice) {
+                if (window.history && window.history.replaceState) {
+                    try { var u = new URL(window.location.href); u.searchParams.delete('ddinstall'); u.searchParams.delete('ddslug'); window.history.replaceState(null, '', u.toString()); } catch (e) {}
+                }
+                setTimeout(function () {
+                    notice.style.transition = 'opacity .4s ease, max-height .4s ease';
+                    notice.style.opacity = '0';
+                    setTimeout(function () { if (notice.parentNode) { notice.parentNode.removeChild(notice); } }, 450);
+                }, 5000);
+            }
             // Install buttons trigger a full-page install+redirect — swap to an inline spinner on click
             // so the user gets immediate feedback during the (multi-second) download/activate.
             document.querySelectorAll('.dd-app a.ddh-install').forEach(function(a){
@@ -710,6 +806,82 @@ function devdcorev1_hub_inline_js()
                     a.innerHTML = '<span class="ddh-spin" aria-hidden="true"></span>Installing…';
                 });
             });
+
+            // Plugin updates run in place via WP's own AJAX updater (owner 2026-08-20):
+            // the pill flips to Updated and the user never lands on the update-log
+            // screen. The href stays as the classic update.php fallback for no-JS
+            // and as the retry path after a failure.
+            function ddhUpdate(a){
+                if (a.classList.contains('is-loading') || a.classList.contains('is-done')) { return Promise.resolve(true); }
+                a.classList.remove('is-err');
+                a.classList.add('is-loading');
+                a.setAttribute('aria-busy', 'true');
+                a.innerHTML = '<span class="ddh-spin" aria-hidden="true"></span>Updating…';
+                var body = new URLSearchParams();
+                body.set('action', 'update-plugin');
+                body.set('plugin', a.getAttribute('data-dd-plugin') || '');
+                body.set('slug', (a.getAttribute('data-dd-plugin') || '').split('/')[0]);
+                body.set('_ajax_nonce', a.getAttribute('data-dd-nonce') || '');
+                return fetch(window.ajaxurl || 'admin-ajax.php', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                    body: body.toString()
+                }).then(function(r){ return r.json(); }).then(function(j){
+                    if (!j || !j.success) {
+                        var m = j && j.data && (j.data.errorMessage || j.data.error);
+                        throw new Error(m || 'Update failed');
+                    }
+                    a.classList.remove('is-loading');
+                    a.classList.add('is-done');
+                    a.removeAttribute('aria-busy');
+                    a.innerHTML = 'Updated';
+                    var rver = a.closest('.ddh-rver');
+                    if (rver) {
+                        var nv = a.getAttribute('data-dd-ver');
+                        if (nv && rver.childNodes.length && rver.childNodes[0].nodeType === 3) { rver.childNodes[0].nodeValue = 'v' + nv; }
+                        var up = rver.querySelector('.ddh-up');
+                        if (up) { up.remove(); }
+                    }
+                    ddhCount(-1);
+                    return true;
+                }).catch(function(e){
+                    a.classList.remove('is-loading');
+                    a.classList.add('is-err');
+                    a.removeAttribute('aria-busy');
+                    a.innerHTML = 'Retry update';
+                    a.title = (e && e.message) ? e.message : 'Update failed';
+                    return false;
+                });
+            }
+            function ddhCount(delta){
+                var all = document.querySelector('.dd-app [data-dd-updall]');
+                if (!all) { return; }
+                var m = (all.textContent || '').match(/\((\d+)\)/);
+                var n = m ? Math.max(0, parseInt(m[1], 10) + delta) : 0;
+                if (n === 0) {
+                    all.classList.add('is-loading');
+                    all.textContent = 'All updated';
+                } else {
+                    all.innerHTML = all.innerHTML.replace(/\(\d+\)/, '(' + n + ')');
+                }
+            }
+            document.querySelectorAll('.dd-app a.ddh-upbtn[data-dd-plugin]').forEach(function(a){
+                a.addEventListener('click', function(ev){
+                    if (a.classList.contains('is-err')) { return; } // second click follows the href fallback
+                    ev.preventDefault();
+                    ddhUpdate(a);
+                });
+            });
+            var updall = document.querySelector('.dd-app [data-dd-updall]');
+            if (updall) {
+                updall.addEventListener('click', function(ev){
+                    var btns = Array.prototype.slice.call(document.querySelectorAll('.dd-app a.ddh-upbtn[data-dd-plugin]:not(.is-done)'));
+                    if (!btns.length) { return; } // nothing ajaxable: follow update-core.php
+                    ev.preventDefault();
+                    // Sequential on purpose: parallel upgrades fight over the WP filesystem lock.
+                    btns.reduce(function(p, b){ return p.then(function(){ return ddhUpdate(b); }); }, Promise.resolve());
+                });
+            }
         })();
 JS;
 }
@@ -718,12 +890,16 @@ JS;
 function devdcorev1_hub_logo_svg($slug)
 {
     $s = (string) $slug;
+    $remote = devdcorev1_hub_remote_catalog();
+    if (isset($remote[$s]['logo']) && $remote[$s]['logo'] !== '') {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' . $remote[$s]['logo'] . '</svg>';
+    }
     if (strpos($s, 'site-monitor') !== false)       { $p = '<path d="M22 12h-4l-3 8L9 4l-3 8H2"/>'; }
     elseif (strpos($s, 'analytic') !== false)        { $p = '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>'; }
     elseif (strpos($s, 'redirect') !== false)        { $p = '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>'; }
     elseif (strpos($s, 'bot') !== false)             { $p = '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>'; }
     elseif (strpos($s, 'security') !== false || strpos($s, 'scanner') !== false) { $p = '<rect x="4" y="10.5" width="16" height="11" rx="2.2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/><path d="M12 14.5v3"/>'; }
-    elseif (strpos($s, 'affiliate') !== false)       { $p = '<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>'; }
+    elseif (strpos($s, 'affiliate') !== false)       { $p = '<line x1="19" x2="5" y1="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>'; }
     elseif (strpos($s, 'product') !== false || strpos($s, 'import') !== false) { $p = '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>'; }
     elseif (strpos($s, 'media') !== false)           { $p = '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="8.5" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><path d="M16.6 5.4l.8 1.8 1.8.8-1.8.8-.8 1.8-.8-1.8-1.8-.8 1.8-.8z" fill="currentColor" stroke="none"/>'; }
     elseif (strpos($s, 'admin') !== false)           { $p = '<path d="M5 3v4M3 5h4M6 17v4M4 19h4"/><path d="M13 3l2.5 6.5L22 12l-6.5 2.5L13 21l-2.5-6.5L4 12l6.5-2.5z"/>'; }
@@ -731,6 +907,40 @@ function devdcorev1_hub_logo_svg($slug)
     else { $p = '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'; }
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' . $p . '</svg>';
 }
+
+/** Activate an installed DevDome plugin from the dashboard and return to it (no trip to plugins.php). */
+function devdcorev1_hub_handle_activate()
+{
+    if (empty($_GET['devdcorev1_hub_activate'])) {
+        return;
+    }
+    $slug = sanitize_key(wp_unslash($_GET['devdcorev1_hub_activate']));
+    check_admin_referer('devdcorev1_hub_activate_' . $slug);
+    if (!current_user_can('activate_plugins')) {
+        wp_die(esc_html('You do not have permission to activate plugins.'));
+    }
+    $file = '';
+    foreach (devdcorev1_hub_registry() as $r) {
+        if ($r['slug'] === $slug && !empty($r['plugin_file'])) {
+            $file = (string) $r['plugin_file'];
+            break;
+        }
+    }
+    $result = 'fail';
+    if ($file !== '') {
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        if (file_exists(WP_PLUGIN_DIR . '/' . $file)) {
+            $act = activate_plugin($file);
+            $result = is_wp_error($act) ? 'fail' : 'activated';
+        }
+    }
+    wp_safe_redirect(add_query_arg(
+        array('page' => DEVDCOREV1_TOOLS_MENU_SLUG, 'ddinstall' => $result, 'ddslug' => $slug),
+        admin_url('admin.php')
+    ));
+    exit;
+}
+add_action('admin_init', 'devdcorev1_hub_handle_activate');
 
 /** Real WP plugin-update map for devdome-* plugins: plugin_file => new_version. */
 function devdcorev1_hub_plugin_updates()

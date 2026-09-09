@@ -41,5 +41,13 @@ if (!function_exists('devdcorev1_uninstall_cleanup')) {
         delete_option('devdcorev1_connected_at');
         delete_option('devdcorev1_hub_connect_dismissed');
         delete_option('devdcorev1_connect_started');
+        // The connection itself (core 1.6.1): identifiers, the site token, the cached account
+        // and connection state, and every short-lived connect/beacon transient.
+        foreach (array('devdcorev1_site_id', 'devdcorev1_site_token', 'devdcorev1_account_id', 'devdcorev1_account_email', 'devdcorev1_account', 'devdcorev1_conn_state', 'devdcorev1_conn_checked', 'devdcorev1_hub_catalog') as $opt) {
+            delete_option($opt);
+        }
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall sweep of this library's own transients.
+        $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_devdcorev1\\_%' OR option_name LIKE '\\_transient\\_timeout\\_devdcorev1\\_%'");
     }
 }

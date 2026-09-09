@@ -2,9 +2,9 @@
 Contributors: devdome
 Tags: analytics, traffic analytics, bot traffic, ai referrals, click tracking
 Requires at least: 6.0
-Tested up to: 7.0
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.5
+Stable tag: 1.0.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -75,6 +75,8 @@ A free DevDome account is required because analytics events are processed and re
 Nothing is tracked or sent until the site is connected.
 
 == External services ==
+
+**Plugin catalog (`devdome.com`).** The DevDome Dashboard inside wp-admin fetches the list of DevDome plugins (names, descriptions, logos, links, WordPress.org slugs) from `https://devdome.com/wp-plugins/catalog.json` at most once every 12 hours, so the list stays current. Only the bundled core version is sent in the request; no site or visitor data. Service provider: DevDome. Terms: https://devdome.com/terms-of-service Privacy policy: https://devdome.com/privacy-policy
 
 DevDome Analytics is a connector for the DevDome Analytics service. It talks to two hosts, both operated by DevDome.
 
@@ -224,7 +226,20 @@ One file is generated: `assets/devdome-tools-tw.css`, the admin screen's stylesh
 
 Those two build inputs are not included in the distributed package. Ask for them at https://devdome.com/contact and we will send them.
 
+== Screenshots ==
+
+1. DevDome Analytics inside wp-admin: visitors, live visitors, bots, clicks, pageviews, pages per visit, session duration and bounce rate.
+2. Plugin settings: cookieless tracking, outbound clicks, AI referrals, bot visits, Do Not Track and admin exclusion.
+3. DevDome Analytics dashboard: WordPress visitor statistics for 30 days with visits, unique visitors, pageviews, clicks and bot hits counted separately from humans, plus the pages table.
+4. Countries: world map and per-country visits, visitors, bot hits, clicks and pageviews.
+5. Pages report: per-page visits, visitors, pageviews, referrers, outbound click tracking, countries, browsers, OS and devices.
+6. Referrers report: traffic sources for human visitors, search engines, social networks, AI assistants and other sites.
+7. Devices report: desktop, mobile and tablet with pageviews, visitors, clicks, countries, browsers, OS, top pages and referrers.
+
 == Changelog ==
+
+= 1.0.6 =
+* DevDome Dashboard: plugin list, descriptions, logos and versions now come from devdome.com, one-click install of DevDome plugins from WordPress.org, Docs link and Fix buttons, Activate stays on the dashboard.
 
 = 1.0.5 =
 * First-Party Delivery is honest about why it is unavailable: while the site is not connected the switch is disabled with a Connect button above it, and on the Free plan it shows "Included in the Pro plan and above" instead of switching itself back off. Plan changes now reach the screen within minutes.

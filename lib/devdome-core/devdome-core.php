@@ -20,7 +20,7 @@ if (defined('DEVDCOREV1_LOADED')) {
     return; // a higher/equal version already loaded the library
 }
 define('DEVDCOREV1_LOADED', true);
-define('DEVDCOREV1_VERSION', '1.5.7');
+define('DEVDCOREV1_VERSION', '1.6.3');
 
 if (!defined('DEVDCOREV1_FEED_ENDPOINT')) {
     define('DEVDCOREV1_FEED_ENDPOINT', 'https://api.devdome.com/bot-protection');
@@ -458,5 +458,8 @@ if (!function_exists('devdcorev1_get_feeds')) {
     // hub links out to the product page instead (hub.php falls back when absent).
     if (file_exists(__DIR__ . '/hub-install.php')) {
         require_once __DIR__ . '/hub-install.php';
+    }
+    if (file_exists(__DIR__ . '/hub-install-selfhost.php')) {
+        require_once __DIR__ . '/hub-install-selfhost.php';
     }
 }

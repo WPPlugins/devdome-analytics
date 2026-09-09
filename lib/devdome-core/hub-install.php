@@ -9,8 +9,8 @@
  *     where the user downloads the zip and installs it via WP's own uploader. An optional
  *     **Upload a .zip** affordance deep-links WP's native plugin uploader.
  *
- * Once a Pro/off-WP.org plugin is installed, IT updates itself from devdome's server — that
- * is fine because that plugin is not hosted on WP.org. Only the free hub stays repo-pure.
+ * The self-hosted installer (DevDome update server) lives in hub-install-selfhost.php, which
+ * is NOT shipped in WordPress.org builds; this file only ever installs from WordPress.org.
  */
 
 defined('ABSPATH') || exit;
@@ -49,29 +49,6 @@ if (!function_exists('devdcorev1_hub_upload_url')) {
     }
 }
 
-if (!function_exists('devdcorev1_hub_selfhost_install_enabled')) {
-    /**
-     * May the hub one-click install a plugin from the DevDome update server?
-     * ON for self-hosted / Pro builds. A build SUBMITTED to WordPress.org must define
-     * DEVDCOREV1_WPORG_BUILD true (or filter this false) so its bundled hub never downloads or
-     * runs code from devdome's servers — WP.org Directory Guideline 8.
-     */
-    function devdcorev1_hub_selfhost_install_enabled()
-    {
-        $on = !(defined('DEVDCOREV1_WPORG_BUILD') && DEVDCOREV1_WPORG_BUILD);
-        return (bool) apply_filters('devdcorev1_hub_selfhost_install', $on);
-    }
-}
-
-if (!function_exists('devdcorev1_hub_selfhost_zip_url')) {
-    /** Canonical update-server zip URL for a suite slug (e.g. devdome-backup-migration). */
-    function devdcorev1_hub_selfhost_zip_url($slug)
-    {
-        $slug = preg_replace('/[^a-z0-9-]/', '', (string) $slug);
-        return apply_filters('devdcorev1_hub_selfhost_zip_url', 'https://api.devdome.com/plugin-updates/' . $slug . '.zip', $slug);
-    }
-}
-
 if (!function_exists('devdcorev1_hub_install_actions')) {
     /** Action HTML for an "Available" card: a single one-click Install. Order of preference:
      *  WP.org (repo-compliant) -> DevDome update server -> a direct zip download (never a 404 page). */
@@ -91,7 +68,7 @@ if (!function_exists('devdcorev1_hub_install_actions')) {
         }
 
         // 2) One-click install from the DevDome update server (Pro / not-on-WP.org plugins).
-        if (devdcorev1_hub_selfhost_install_enabled() && isset($catalog[$slug]) && devdcorev1_hub_can_install()) {
+        if (function_exists('devdcorev1_hub_selfhost_install_enabled') && devdcorev1_hub_selfhost_install_enabled() && isset($catalog[$slug]) && devdcorev1_hub_can_install()) {
             $url = wp_nonce_url(
                 add_query_arg(array('page' => DEVDCOREV1_TOOLS_MENU_SLUG, 'devdcorev1_hub_dl_install' => $slug), admin_url('admin.php')),
                 'devdcorev1_hub_dl_install_' . $slug
@@ -102,7 +79,7 @@ if (!function_exists('devdcorev1_hub_install_actions')) {
         // 3) Can't install here (no caps / file mods off): offer the direct zip, never a
         // marketing 404 — except on wp.org builds, where linking executable zips from our
         // own server is forbidden (Guideline 8): those link the product page instead.
-        if (!devdcorev1_hub_selfhost_install_enabled()) {
+        if (!function_exists('devdcorev1_hub_selfhost_install_enabled') || !devdcorev1_hub_selfhost_install_enabled()) {
             $learn = isset($catalog[$slug]['get_url']) ? (string) $catalog[$slug]['get_url'] : 'https://devdome.com/';
             return '<a class="ddh-btn ddh-btn-solid" href="' . esc_url($learn) . '" target="_blank" rel="noopener">Learn more</a>';
         }
@@ -167,55 +144,6 @@ function devdcorev1_hub_handle_install()
 }
 add_action('admin_init', 'devdcorev1_hub_handle_install');
 
-/** Handle a one-click install request from the DevDome update server (Pro / not-on-WP.org). */
-function devdcorev1_hub_handle_selfhost_install()
-{
-    if (empty($_GET['devdcorev1_hub_dl_install'])) {
-        return;
-    }
-    $slug    = sanitize_key(wp_unslash($_GET['devdcorev1_hub_dl_install']));
-    $catalog = function_exists('devdcorev1_hub_catalog') ? devdcorev1_hub_catalog() : array();
-
-    // Allowlist = the hardcoded suite catalog keys only.
-    if (!isset($catalog[$slug])) {
-        wp_die(esc_html('Unknown plugin.'));
-    }
-    check_admin_referer('devdcorev1_hub_dl_install_' . $slug);
-    if (!devdcorev1_hub_can_install() || !devdcorev1_hub_selfhost_install_enabled()) {
-        wp_die(esc_html('You do not have permission to install plugins.'));
-    }
-
-    require_once ABSPATH . 'wp-admin/includes/plugin.php';
-    require_once ABSPATH . 'wp-admin/includes/file.php';
-    require_once ABSPATH . 'wp-admin/includes/misc.php';
-    require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-
-    $result = 'fail';
-    $zip    = devdcorev1_hub_selfhost_zip_url($slug);
-
-    // Only ever install from the official DevDome update host.
-    if (wp_http_validate_url($zip) && wp_parse_url($zip, PHP_URL_HOST) === 'api.devdome.com') {
-        $upgrader  = new Plugin_Upgrader(new WP_Ajax_Upgrader_Skin());
-        $installed = $upgrader->install($zip);
-        if (!is_wp_error($installed) && $installed === true) {
-            $result = 'installed';
-            $file = isset($catalog[$slug]['plugin_file']) ? (string) $catalog[$slug]['plugin_file'] : '';
-            if ($file && current_user_can('activate_plugins')) {
-                $act = activate_plugin($file);
-                if (!is_wp_error($act)) {
-                    $result = 'active';
-                }
-            }
-        }
-    }
-
-    wp_safe_redirect(add_query_arg(
-        array('page' => DEVDCOREV1_TOOLS_MENU_SLUG, 'ddinstall' => $result, 'ddslug' => $slug),
-        admin_url('admin.php')
-    ));
-    exit;
-}
-add_action('admin_init', 'devdcorev1_hub_handle_selfhost_install');
 
 if (!function_exists('devdcorev1_hub_install_notice')) {
     /** Validated + escaped install-result banner for the Dashboard (or '' if none). Slug/name come from the allowlist, never raw input. */
@@ -227,14 +155,20 @@ if (!function_exists('devdcorev1_hub_install_notice')) {
         $res     = sanitize_key(wp_unslash($_GET['ddinstall'])); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display flag, sanitized; slug/name resolved via the catalog allowlist.
         $slug    = isset($_GET['ddslug']) ? sanitize_key(wp_unslash($_GET['ddslug'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display flag, sanitized; only used as a catalog-allowlist key.
         $catalog = function_exists('devdcorev1_hub_catalog') ? devdcorev1_hub_catalog() : array();
-        $name    = isset($catalog[$slug]['name']) ? (string) $catalog[$slug]['name'] : 'Plugin';
+        $name    = isset($catalog[$slug]['name']) ? (string) $catalog[$slug]['name'] : 'The plugin';
+        if (strpos($name, 'DevDome') !== 0 && $name !== 'The plugin') {
+            $name = 'DevDome ' . $name; // the same display name the plugin rows use
+        }
 
+        if ($res === 'activated') {
+            return '<div class="dd-hub-connect" data-ddnotice="1" style="border-color:#a7f3d0;background:#ecfdf5;"><span class="dashicons dashicons-yes-alt" style="color:#059669;"></span><div class="dd-hub-connect-body"><strong>' . esc_html($name) . ' is active.</strong></div></div>';
+        }
         if ($res === 'active') {
-            return '<div class="dd-hub-connect" style="border-color:#a7f3d0;background:#ecfdf5;"><span class="dashicons dashicons-yes-alt" style="color:#059669;"></span><div class="dd-hub-connect-body"><strong>' . esc_html($name) . ' installed &amp; activated.</strong></div></div>';
+            return '<div class="dd-hub-connect" data-ddnotice="1" style="border-color:#a7f3d0;background:#ecfdf5;"><span class="dashicons dashicons-yes-alt" style="color:#059669;"></span><div class="dd-hub-connect-body"><strong>' . esc_html($name) . ' is installed and active.</strong></div></div>';
         }
         if ($res === 'installed') {
-            return '<div class="dd-hub-connect"><span class="dashicons dashicons-info"></span><div class="dd-hub-connect-body"><strong>' . esc_html($name) . ' installed.</strong><span>Activate it from the Plugins screen.</span></div></div>';
+            return '<div class="dd-hub-connect" data-ddnotice="1"><span class="dashicons dashicons-info"></span><div class="dd-hub-connect-body"><strong>' . esc_html($name) . ' is installed.</strong><span>Activate it from the list below.</span></div></div>';
         }
-        return '<div class="dd-hub-connect" style="border-color:#fecaca;background:#fef2f2;"><span class="dashicons dashicons-warning" style="color:#b91c1c;"></span><div class="dd-hub-connect-body"><strong>Couldn’t install ' . esc_html($name) . '.</strong><span>Use “Get it →” to download it from devdome.com, then upload it.</span></div></div>';
+        return '<div class="dd-hub-connect" data-ddnotice="1" style="border-color:#fecaca;background:#fef2f2;"><span class="dashicons dashicons-warning" style="color:#b91c1c;"></span><div class="dd-hub-connect-body"><strong>' . esc_html($name) . ' could not be installed.</strong><span>Try again, or install it from Plugins &rsaquo; Add New.</span></div></div>';
     }
 }
