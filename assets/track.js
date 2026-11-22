@@ -32,7 +32,16 @@
   // 29 Oct 2026: plugin 1.1.8+ prints the config under a per-site random global named by the tag's data-c
   // attribute (a fixed window.__DDCFG was one block-list text rule away from breaking every site). The
   // async tag has no currentScript, so the tag is found by its data-c; window.__DDCFG stays for older plugins.
-  var CFG = {};
+  // 21 Nov 2026: speed plugins rewrite the page around this tag. Some merge this file into a bundle or rebuild the
+  // tag, so data-c is gone (WP-Optimize, its default minify); some move the settings block below the tag, so the
+  // named global does not exist yet. The tracker then ran on its defaults and posted every page view to
+  // <this site>/api/event, a 404 (live case: 137 clicks and no page view in a week). So: (1) when no tag names the
+  // settings, the settings object is found by its shape; (2) when they are still missing and this tag carries none of
+  // its own, the tracker looks again later (see the wait below) before using defaults.
+  // Codex audit, same day: a hand-pasted tag that carries its settings as attributes (and no data-c) is left out of
+  // both additions. It never takes settings found by shape and never waits, whatever else is on the page.
+  var tagOwn = !!(SCRIPT && !SCRIPT.getAttribute("data-c") && (SCRIPT.getAttribute("data-site") || SCRIPT.getAttribute("data-site-id") || SCRIPT.getAttribute("data-endpoint")));
+  var CFG = {}, cfgFound = false;
   try {
     var cn = SCRIPT && SCRIPT.getAttribute("data-c");
     if (!cn) {
@@ -42,9 +51,38 @@
         if (nm && window[nm] && typeof window[nm] === "object") { cn = nm; if (!SCRIPT) SCRIPT = cs[ci]; break; }
       }
     }
-    if (cn && window[cn] && typeof window[cn] === "object") CFG = window[cn];
-    else if (window.__DDCFG && typeof window.__DDCFG === "object") CFG = window.__DDCFG;
-  } catch (_) { CFG = (window.__DDCFG && typeof window.__DDCFG === "object") ? window.__DDCFG : {}; }
+    if (cn && window[cn] && typeof window[cn] === "object") { CFG = window[cn]; cfgFound = true; }
+    else if (window.__DDCFG && typeof window.__DDCFG === "object") { CFG = window.__DDCFG; cfgFound = true; }
+    else if (!tagOwn) {
+      // By shape. Where this tag names its site or its endpoint, the settings must agree with it. Two different
+      // settings objects = neither is trusted (the same object under two names is one).
+      var want = SCRIPT && (SCRIPT.getAttribute("data-site-id") || SCRIPT.getAttribute("data-site")), wantEp = SCRIPT && SCRIPT.getAttribute("data-endpoint"), hit = null, clash = false;
+      var sameUrl = function (a, b) { try { return new URL(a, location.href).href === new URL(b, location.href).href; } catch (_) { return a === b; } };
+      var wk = Object.keys(window);
+      for (var wi = 0; wi < wk.length; wi++) {
+        try { // a cross-origin parent or frame throws on any property read
+          var wv = window[wk[wi]];
+          if (wv && wv !== hit && typeof wv === "object" && typeof wv.endpoint === "string" && typeof wv.siteId === "string" && "fp" in wv && "cookieless" in wv && (!want || wv.siteId === want) && (!wantEp || sameUrl(wv.endpoint, wantEp))) {
+            if (hit) clash = true;
+            hit = wv;
+          }
+        } catch (_) {}
+      }
+      if (hit && !clash) { CFG = hit; cfgFound = true; }
+    }
+  } catch (_) { if (window.__DDCFG && typeof window.__DDCFG === "object") { CFG = window.__DDCFG; cfgFound = true; } else CFG = {}; }
+  if (!cfgFound && !tagOwn && !run.x && (run.w || 0) < 3) {
+    // Not there yet. Look again when the document is parsed, then at load, then once more after the other load
+    // handlers have run. One limit for the whole wait: 3 seconds after the first miss the tracker starts on what it
+    // has, so a stalled or slow page never holds the page view longer than that.
+    var st = run.w || 0, rs = document.readyState;
+    window.__ddTrackerLoaded = false; // nothing has started: the later attempt, or another copy of the tag, may run
+    if (!st && rs !== "complete") setTimeout(function () { run.x = 1; run(); }, 3000);
+    if (rs === "complete") { run.w = 3; setTimeout(run, 0); }
+    else if (!st && rs === "loading") { run.w = 1; document.addEventListener("DOMContentLoaded", run, { once: true }); }
+    else if (st < 2) { run.w = 2; window.addEventListener("load", run, { once: true }); }
+    return;
+  }
   var SITE   = CFG.site || (SCRIPT && (SCRIPT.getAttribute("data-site") || SCRIPT.getAttribute("data-site-id"))) || location.hostname;
   var API    = CFG.endpoint || (SCRIPT && SCRIPT.getAttribute("data-endpoint")) || resolveDefaultEndpoint();
   var SITE_ID = CFG.siteId || (SCRIPT && SCRIPT.getAttribute("data-site-id")) || SITE;

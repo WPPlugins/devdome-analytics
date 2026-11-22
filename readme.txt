@@ -4,7 +4,7 @@ Tags: statistics, stats, analytics, site stats, visitor tracking
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.8
+Stable tag: 1.1.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -129,7 +129,7 @@ Reached four ways:
 1. From the visitor's browser, by the tracking script above. While Track Clicks is on, a site search also sends the search words typed into your site's search form (up to 200 characters). Each event carries: your Site ID (this site's domain), your DevDome Account ID, the page URL and path, the page title, the referring URL, browser, operating system, device type, user agent, browser language, screen size, time zone, country, the target URL of a click (for a link on your own site, without its query string), whether the browser reports itself as automated, the bundled bot detector's verdict, whether the referrer was an AI assistant (only while Track AI Referrals is on), and a visitor ID and session ID only when the browser is storing them (see the FAQ on what is stored). The browser contacts the service directly, so its IP address is visible to it, as with any web server.
 2. From your server, when it forwards an outbound-link click. The visitor's browser sends the click to a per-site random path on your own domain (shown in the page source; older cached pages use `/dd-e`) and your server relays it. Your server adds two fields to that relayed event: the visitor's country code and **the visitor's IP address**, so location and per-visitor counts stay correct when the event arrives from your server instead of from the browser.
 3. From your server, when First-Party Delivery is on: the visitor's browser sends every tracking event (the same fields as item 1) to a randomized path on your own domain and your server relays it, authenticated with this site's secret token. The relay adds the same two fields as item 2, the visitor's country code and **the visitor's IP address**, and forwards nothing else: each event is rebuilt from an allowlist and the site and account identity always come from the plugin's own settings.
-4. From your server, when a known crawler requests a page and Track Bot Visits is on. That event carries the crawler's user agent, the bot name and type, the requested URL and path, your Site ID and a timestamp. No human visitor data is in it.
+4. From your server, when a known crawler requests a page and Track Bot Visits is on. That event is authenticated with this site's secret token and carries the crawler's user agent, the bot name and type, the requested URL and path, your Site ID and a timestamp. No human visitor data is in it.
 
 **The plan check, https://analytics.devdome.com/api/plugin/entitlements**
 
@@ -339,6 +339,11 @@ Those two build inputs are not included in the distributed package. Ask for them
 
 == Changelog ==
 
+= 1.1.9 =
+
+* Page views are counted again on sites where an optimizer plugin merges or rewrites the tracker tag (WP-Optimize, W3 Total Cache, Merge + Minify + Refresh and similar). The tracker now finds its settings when the tag no longer names them, so page views no longer go to a wrong address while clicks still arrive.
+* Bot visits reported from your server (Track Bot Visits) are stored again: the report now carries this site's secret token, is sent over HTTPS only and does not follow redirects. Without the token the service rejected these reports.
+
 = 1.1.8 =
 
 * The tracker's inline config and the script tag's id no longer use a fixed name on every site (window.__DDCFG, devdalyt-tracker-js): each site gets its own random name, stored once, so a block-list text rule written for one site can never switch the tracker off everywhere. Older tracker copies keep reading the old name.
@@ -468,6 +473,9 @@ Those two build inputs are not included in the distributed package. Ask for them
 * Fixed a fatal error that could break wp-admin on sites running several DevDome plugins when this one loaded first.
 
 == Upgrade Notice ==
+
+= 1.1.9 =
+Fixes missing page views on sites with a script optimizer plugin and restores server-side bot visit reports.
 
 = 1.1.7 =
 Tracker address handling behind proxies, plugin version in the status call, per-site random click-beacon path, shared DevDome library 1.7.17.
