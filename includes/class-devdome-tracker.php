@@ -136,18 +136,20 @@ class DEVDALYT_Tracker {
 		$relay = (string) get_option( 'devdalyt_relay_secret', '' );
 		if ( '' !== $relay ) {
 			$headers['X-DD-Relay'] = $relay;
-		} else {
-			// Customer installs have no fleet secret: the site token is what lets the ingest trust the forwarded
-			// visitor identity, exactly like the first-party relay (DeepSeek round 6).
-			$token = (string) get_option( 'devdcorev1_site_token', '' );
-			if ( '' !== $token ) {
-				$headers['X-DD-Site-Token'] = $token;
-			}
 		}
+		// The site token always rides along (7 Dec 2026): it is what lets the ingest trust the forwarded visitor
+		// identity on a customer install, and with a stale fleet secret it is the credential that still matches.
+		// Sent only with the secret meant an old secret lost every event although the token was valid.
+		// The token goes out only over https (a credential never travels in the clear).
 		$endpoint = (string) get_option( 'devdalyt_api_endpoint', DEVDALYT_DEFAULT_API_ENDPOINT );
+		$token    = (string) get_option( 'devdcorev1_site_token', '' );
+		if ( '' !== $token && 0 === stripos( $endpoint, 'https://' ) ) {
+			$headers['X-DD-Site-Token'] = $token;
+		}
 		wp_remote_post( $endpoint, array(
-			'body'     => $body,
-			'headers'  => $headers,
+			'body'        => $body,
+			'headers'     => $headers,
+			'redirection' => 0, // the credentials are for this endpoint only, never for where it might redirect
 			'timeout'  => 2, // security review 2026-10-19 (A2): 4 s per beacon let one client hold PHP workers while the ingest was slow
 			'blocking' => true, // the browser beacon is fire-and-forget; block here so we never drop the forward
 		) );
@@ -908,21 +910,23 @@ class DEVDALYT_Tracker {
 			$relay   = (string) get_option( 'devdalyt_relay_secret', '' );
 			if ( '' !== $relay ) {
 				$headers['X-DD-Relay'] = $relay;
-			} else {
-				// Customer installs have no fleet relay secret; the per-site token is what
-				// lets the ingest trust the forwarded visitor identity (and the sender).
-				$token = (string) get_option( 'devdcorev1_site_token', '' );
-				if ( '' !== $token ) {
-					$headers['X-DD-Site-Token'] = $token;
-				}
+			}
+			// The per-site token always rides along (7 Dec 2026): it lets the ingest trust the forwarded
+			// visitor identity (and the sender), and it still matches when a fleet secret has gone stale.
+			// It goes out only over https.
+			$endpoint = (string) get_option( 'devdalyt_api_endpoint', DEVDALYT_DEFAULT_API_ENDPOINT );
+			$token    = (string) get_option( 'devdcorev1_site_token', '' );
+			if ( '' !== $token && 0 === stripos( $endpoint, 'https://' ) ) {
+				$headers['X-DD-Site-Token'] = $token;
 			}
 			// Non-blocking on purpose: this runs inside a visitor's beacon request, and pageview
 			// + engagement pings are chatty — blocking 4s per event exhausted PHP-FPM pools on
 			// shared hosting (audit 2026-08-05). The ingest is fire-and-forget; /dd-e stays
 			// blocking only because clicks are rare and race page unload.
-			wp_remote_post( (string) get_option( 'devdalyt_api_endpoint', DEVDALYT_DEFAULT_API_ENDPOINT ), array(
-				'body'     => (string) wp_json_encode( $data ),
-				'headers'  => $headers,
+			wp_remote_post( $endpoint, array(
+				'body'        => (string) wp_json_encode( $data ),
+				'headers'     => $headers,
+				'redirection' => 0, // the credentials are for this endpoint only
 				'timeout'  => 2,
 				'blocking' => false,
 			) );
@@ -940,6 +944,51 @@ class DEVDALYT_Tracker {
 	 * @param mixed $raw Decoded request body.
 	 * @return array<string,mixed>|null The clean payload, or null when it is not a tracker event.
 	 */
+	/**
+	 * A fixed-length list of non-negative whole numbers from the tracker (mouse shape, scroll shape), or null.
+	 *
+	 * @param mixed $v   The decoded value.
+	 * @param int   $len The exact length the ingest expects.
+	 * @return array|null
+	 */
+	private static function fp_int_list( $v, $len ) {
+		if ( ! is_array( $v ) || count( $v ) !== $len ) {
+			return null;
+		}
+		$out = array();
+		foreach ( array_values( $v ) as $n ) {
+			if ( ! is_numeric( $n ) ) {
+				return null;
+			}
+			$out[] = max( 0, min( (int) $n, 65535 ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * The tracker's signal bundle of a page view (viewport, touch points, cores, memory, fullscreen, marker
+	 * bits, engine level, detector state), keys and ranges fixed here, or null.
+	 *
+	 * @param mixed $v The decoded value.
+	 * @return array|null
+	 */
+	private static function fp_sig( $v ) {
+		if ( ! is_array( $v ) ) {
+			return null;
+		}
+		$out = array();
+		foreach ( array( 'vw' => 20000, 'vh' => 20000, 'tp' => 255, 'hc' => 1024, 'dm' => 1024, 'fs' => 1, 'am' => 255, 'ev' => 999 ) as $k => $max ) {
+			if ( isset( $v[ $k ] ) && is_numeric( $v[ $k ] ) ) {
+				// Device memory is a fraction on small devices (0.25, 0.5): keep the number, not a whole part.
+				$out[ $k ] = 'dm' === $k ? max( 0, min( (float) $v[ $k ], $max ) ) : max( 0, min( (int) $v[ $k ], $max ) );
+			}
+		}
+		if ( isset( $v['bd'] ) && is_string( $v['bd'] ) ) {
+			$out['bd'] = substr( sanitize_key( $v['bd'] ), 0, 16 );
+		}
+		return $out ? $out : null;
+	}
+
 	private function build_fp_payload( $raw ) {
 		if ( ! is_array( $raw ) || empty( $raw['event_type'] ) || ! is_string( $raw['event_type'] ) ) {
 			return null;
@@ -1020,7 +1069,26 @@ class DEVDALYT_Tracker {
 			'fp'              => true,
 			// Ad blocker detected on the device (track.js bait probe): 1/0, absent while the probe is still running.
 			'adb'             => isset( $raw['adb'] ) && null !== DEVDALYT_Rest::to_bool( $raw['adb'] ) ? ( DEVDALYT_Rest::to_bool( $raw['adb'] ) ? 1 : 0 ) : null,
+			// 7 Dec 2026: the relay used to drop every measurement below, so a first-party site's page views
+			// reached the ingest with no viewport, no detector state and no scroll or mouse shape (measured:
+			// 0 % on 21 sites, 99.5 % on every other path). Each one is typed and bounded here; the ingest
+			// validates them again.
+			'botd_dets'       => isset( $raw['botd_dets'] ) && is_string( $raw['botd_dets'] ) ? substr( preg_replace( '/[^A-Za-z0-9,]/', '', $raw['botd_dets'] ), 0, 300 ) : '',
+			'sd'              => $num( 'sd', 100 ),
+			'mk'              => self::fp_int_list( isset( $raw['mk'] ) ? $raw['mk'] : null, 3 ),
+			'sk'              => self::fp_int_list( isset( $raw['sk'] ) ? $raw['sk'] : null, 6 ),
+			'sig'             => self::fp_sig( isset( $raw['sig'] ) ? $raw['sig'] : null ),
+			// Tracker build id and the page load id (random, memory only, the same on a page view and its pings).
+			'tb'              => isset( $raw['tb'] ) && is_string( $raw['tb'] ) ? substr( preg_replace( '/[^A-Za-z0-9._-]/', '', $raw['tb'] ), 0, 24 ) : '',
+			'pl'              => isset( $raw['pl'] ) && is_string( $raw['pl'] ) ? substr( preg_replace( '/[^A-Za-z0-9]/', '', $raw['pl'] ), 0, 32 ) : '',
+			// This plugin's version: set by US, never the client.
+			'pv'              => DEVDALYT_VERSION,
 		);
+		foreach ( array( 'botd_dets', 'sd', 'mk', 'sk', 'sig', 'tb', 'pl' ) as $k ) {
+			if ( '' === $data[ $k ] || null === $data[ $k ] ) {
+				unset( $data[ $k ] );
+			}
+		}
 		// Drop empty-string/null extras so the forwarded body matches what track.js would have
 		// sent directly (the ingest treats absent and empty differently for some fields).
 		foreach ( array( 'source_marker', 'via', 'query', 'host', 'transit_from', 'transit_via', 'botd_kind', 'timezone', 'in_app', 'adb' ) as $k ) {
@@ -1216,6 +1284,8 @@ var os=/Windows/.test(ua)?'windows':/Mac OS/.test(ua)?'macos':/Android/.test(ua)
 var br=/Edg\//.test(ua)?'edge':/Firefox\//.test(ua)?'firefox':/Chrome\//.test(ua)?'chrome':(/Safari\//.test(ua)&&!/Chrome\//.test(ua))?'safari':'other';
 var dev=/Mobile|Android|iPhone|iPad/.test(ua)?'mobile':'desktop';
 var SH=/facebook\.|fb\.me|twitter\.|\/\/x\.com|linkedin\.|instagram\.|pinterest\.|reddit\.|redd\.it|whatsapp|wa\.me|t\.me|telegram|tiktok\.|youtube\.|youtu\.be|sharer|\/intent\/|\/submit\?/i;
+// One-time secrets (order keys, reset keys, nonces, linker values, a fragment that carries values) never leave the browser.
+var cs=function(v,rel){try{var u=new URL(v,location.href),c=0,k=new URLSearchParams(),r=u.searchParams.getAll('action').some(function(x){return /^(rp|resetpass|lostpassword)$/i.test(x);})||/\/(wp-login\.php|lost-password)(\/|$)/i.test(u.pathname);u.searchParams.forEach(function(x,n){if(/^(_wpnonce|reset-token|_gl|_ga_[a-z0-9]+)$/i.test(n)||(/^key$/i.test(n)&&(r||/^wc_order_/i.test(x))))c++;else k.append(n,x);});var f=u.hash.indexOf('=')>=0;if(!c&&!f)return v;if(c)u.search=k.toString();if(f)u.hash='';return rel?u.pathname+u.search:u.href;}catch(_){return v;}};
 document.addEventListener('click',function(e){
 var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;
 var h=a.getAttribute('href')||'';if(!h||/^(#|mailto:|tel:|sms:|javascript:)/i.test(h))return;
@@ -1223,7 +1293,7 @@ var u;try{u=new URL(h,location.href);}catch(_){return;}
 // Same-host links (incl. /go/ and other transit slugs) are NOT beaconed: the server side of the
 // hop logs the redirect event itself — beaconing here double-counted every cloaked buy click.
 if(!u.host||u.host===location.host)return;if(SH.test(u.href))return;
-var p={event_type:'amazon_outbound_click',site_id:S,site_domain:S,account_id:C.ac||null,page_url:location.href,page_path:location.pathname+location.search,referrer:document.referrer||null,visitor_id:C.cl?null:gid('td_vid','localStorage'),session_id:C.cl?null:gid('td_sid','sessionStorage'),browser:br,os:os,device_type:dev,user_agent:ua,language:navigator.language,target_url:u.href,via:'click',asin:((a.getAttribute('data-asin')||'').toUpperCase())||null};
+var p={event_type:'amazon_outbound_click',site_id:S,site_domain:S,account_id:C.ac||null,page_url:cs(location.href),page_path:cs(location.pathname+location.search,1),referrer:document.referrer||null,visitor_id:C.cl?null:gid('td_vid','localStorage'),session_id:C.cl?null:gid('td_sid','sessionStorage'),browser:br,os:os,device_type:dev,user_agent:ua,language:navigator.language,target_url:u.href,via:'click',asin:((a.getAttribute('data-asin')||'').toUpperCase())||null};
 var b=JSON.stringify(p);
 try{if(navigator.sendBeacon){navigator.sendBeacon(FP,new Blob([b],{type:'text/plain;charset=UTF-8'}));}else{fetch(FP,{method:'POST',body:b,keepalive:true,mode:'same-origin'});}}catch(_){}
 },true);

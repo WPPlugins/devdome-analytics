@@ -4,7 +4,7 @@ Tags: statistics, stats, analytics, site stats, visitor tracking
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.9
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -58,7 +58,7 @@ Track clicks on links that leave your WordPress site, including:
 
 The link click counter records outbound clicks in your reports. Clicks can be relayed through your own WordPress server so they can continue to be measured when ordinary third-party analytics requests are blocked.
 
-Event tracking also covers the documented page activity and, while Track Clicks is on, searches made through your site's search form. Search terms are limited to 200 characters. External services below lists the fields sent with each event.
+Event tracking also covers the documented page activity and, while Track Clicks is on, searches made through your site's search form. The words typed are not sent with that event. External services below lists the fields sent with each event.
 
 = Cookieless analytics and First-Party Delivery =
 
@@ -118,17 +118,17 @@ Privacy policy: https://devdome.com/privacy-policy
 
 = analytics.devdome.com - the analytics service =
 
-**The tracking script, https://analytics.devdome.com/track.js**
+**The tracking script, https://a.devdome.com/v.js** (the older address https://analytics.devdome.com/track.js serves the same file)
 
 Loaded in your visitors' browsers on public pages, once the site is connected and Enable Tracking is on. It is not added to your pages before you connect. With First-Party Delivery on, a copy of this script that ships inside the plugin is placed in your uploads folder and served from your own domain instead; nothing is downloaded from DevDome for it.
 
-**The event ingest, https://analytics.devdome.com/api/event**
+**The event ingest, https://a.devdome.com/v** (older address: https://analytics.devdome.com/api/event)
 
 Reached four ways:
 
-1. From the visitor's browser, by the tracking script above. While Track Clicks is on, a site search also sends the search words typed into your site's search form (up to 200 characters). Each event carries: your Site ID (this site's domain), your DevDome Account ID, the page URL and path, the page title, the referring URL, browser, operating system, device type, user agent, browser language, screen size, time zone, country, the target URL of a click (for a link on your own site, without its query string), whether the browser reports itself as automated, the bundled bot detector's verdict, whether the referrer was an AI assistant (only while Track AI Referrals is on), and a visitor ID and session ID only when the browser is storing them (see the FAQ on what is stored). The browser contacts the service directly, so its IP address is visible to it, as with any web server.
+1. From the visitor's browser, by the tracking script above. Each event carries: your Site ID (this site's domain), your DevDome Account ID, the page URL and path (one-time secrets such as order keys, password reset keys and nonces are removed in the browser first), the referring URL, browser, operating system, device type, user agent, browser language, screen size, time zone, the target URL of a click, the time spent on the page and whether the visitor interacted with it, whether the browser reports itself as automated, the bundled bot detector's verdict and the names of the checks behind it, measurement signals used to tell people from bots (visible page size, touch support, processor cores, device memory, full-screen state, automation markers, browser engine level, how far the page was scrolled, the shape of scroll and pointer movement), whether an ad blocker was detected, the tracker's build date, a random ID for the current page load that is kept in memory only, whether the referrer was an AI assistant (only while Track AI Referrals is on), and a visitor ID and session ID only when the browser is storing them (see the FAQ on what is stored). While Track Clicks is on, submitting a site search form sends a "search" event without the words typed; the words can still be part of the results page address, which is sent like any other page address. To detect an ad blocker the script makes one request to `https://analytics.devdome.com/beacon.js/collect`, an address blockers refuse; it carries no visitor data and is made with First-Party Delivery on too. The browser contacts the service directly, so its IP address is visible to it, as with any web server.
 2. From your server, when it forwards an outbound-link click. The visitor's browser sends the click to a per-site random path on your own domain (shown in the page source; older cached pages use `/dd-e`) and your server relays it. Your server adds two fields to that relayed event: the visitor's country code and **the visitor's IP address**, so location and per-visitor counts stay correct when the event arrives from your server instead of from the browser.
-3. From your server, when First-Party Delivery is on: the visitor's browser sends every tracking event (the same fields as item 1) to a randomized path on your own domain and your server relays it, authenticated with this site's secret token. The relay adds the same two fields as item 2, the visitor's country code and **the visitor's IP address**, and forwards nothing else: each event is rebuilt from an allowlist and the site and account identity always come from the plugin's own settings.
+3. From your server, when First-Party Delivery is on: the visitor's browser sends every tracking event (the same fields as item 1) to a randomized path on your own domain and your server relays it, authenticated with this site's secret token. The relay adds the same two fields as item 2, the visitor's country code and **the visitor's IP address**, plus the plugin's version and a marker that the event was relayed, and forwards nothing else: each event is rebuilt from an allowlist and the site and account identity always come from the plugin's own settings.
 4. From your server, when a known crawler requests a page and Track Bot Visits is on. That event is authenticated with this site's secret token and carries the crawler's user agent, the bot name and type, the requested URL and path, your Site ID and a timestamp. No human visitor data is in it.
 
 **The plan check, https://analytics.devdome.com/api/plugin/entitlements**
@@ -339,6 +339,14 @@ Those two build inputs are not included in the distributed package. Ask for them
 
 == Changelog ==
 
+= 1.2.0 =
+
+* First-Party Delivery now relays the tracker's measurement signals (visible page size, device signals, scroll and pointer movement shape, the bot detector's details), so visits on sites that use it are judged with the same information as on every other site. Before, the relay dropped them.
+* One-time secrets are no longer sent with a page address: WooCommerce order keys, password reset keys, nonces, linker values and address fragments that carry values (such as a sign-in token) are removed from the page address, the referrer and click targets in the browser, before an event leaves.
+* Relayed events always carry this site's secret token, over HTTPS only and without following redirects, so they are still accepted when an older shared secret has gone stale. The First-Party Delivery relay also adds the plugin's version.
+* Single-page navigation: a quick route change or Back press no longer loses the first page view, and later route views carry the same measurements as the first one.
+* The bundled tracker is now the same file as the hosted one.
+
 = 1.1.9 =
 
 * Page views are counted again on sites where an optimizer plugin merges or rewrites the tracker tag (WP-Optimize, W3 Total Cache, Merge + Minify + Refresh and similar). The tracker now finds its settings when the tag no longer names them, so page views no longer go to a wrong address while clicks still arrive.
@@ -473,6 +481,9 @@ Those two build inputs are not included in the distributed package. Ask for them
 * Fixed a fatal error that could break wp-admin on sites running several DevDome plugins when this one loaded first.
 
 == Upgrade Notice ==
+
+= 1.2.0 =
+First-Party Delivery now relays the full measurement signals, and one-time secrets are removed from page addresses before they are sent.
 
 = 1.1.9 =
 Fixes missing page views on sites with a script optimizer plugin and restores server-side bot visit reports.
