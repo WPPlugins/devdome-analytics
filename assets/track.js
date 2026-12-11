@@ -210,7 +210,7 @@
   var SID = getSessionId();
   // Build id of THIS file (7 Dec 2026): rides every event as `tb`, so a stale cached or bundled copy can be told
   // from the current one. Change it with every tracker change; the plugin's assets/track.js is the same bytes.
-  var TB = "20261208a";
+  var TB = "20261211a";
   // Page load id (7 Dec 2026): random, held in memory only (never stored on the device), new for every document
   // load and every client-side route change. Rides the page view and its dwell pings as `pl`, so the server can
   // join a ping to its page view even when the cookieless session id changed in between.
@@ -378,6 +378,11 @@
     } catch (_) {}
   }
 
+  function namesMessaging(v) {
+    var forms = [String(v)];
+    for (var i = 0; i < 2; i++) { try { forms.push(decodeURIComponent(forms[forms.length - 1])); } catch (_) { break; } }
+    return forms.some(function (x) { return /whatsapp|telegram|(^|[^a-z0-9-])(wa|t)\.me(?![a-z0-9-])|(^|[^a-z])tg:/i.test(x); });
+  }
   function send(event_type, extra, useBeacon, onAnswer) {
     var p = basePayload();
     if (CFG.debug && window.console) { try { console.log("DevDome Analytics:", event_type, extra || {}); } catch (_) {} } // Debug mode (Codex round 8: the switch had no effect)
@@ -385,6 +390,9 @@
     if (extra) { for (var k in extra) p[k] = extra[k]; }
     p.referrer = stripSecrets(p.referrer);
     if (p.target_url) p.target_url = stripSecrets(p.target_url);
+    // A destination that names a messaging service anywhere in it (a Telegram or WhatsApp invitation, a group link, a
+    // prefilled message; also once- or twice-encoded) is never reported: its path or its text can be private.
+    if (p.target_url && namesMessaging(p.target_url)) return;
     var body = JSON.stringify(p);
     // Use text/plain so the request is CORS-"simple" (no preflight). A preflighted beacon fired on
     // page-unload (the dwell/engagement ping) gets dropped by browsers; text/plain delivers reliably.

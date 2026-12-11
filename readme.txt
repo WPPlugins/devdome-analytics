@@ -2,9 +2,9 @@
 Contributors: devdome
 Tags: statistics, stats, analytics, site stats, visitor tracking
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -339,6 +339,18 @@ Those two build inputs are not included in the distributed package. Ask for them
 
 == Changelog ==
 
+= 1.2.1 =
+* Shared DevDome library 1.7.18.
+* Custom events (downloads, searches, form submits, 404s and your own) are recorded on sites that use First-Party Delivery.
+* One-time keys (order key, password reset key, nonce) are removed from page addresses and referrers before they are sent.
+* Clicks on WhatsApp and Telegram links are not reported. Clicks on other share links are counted without their text.
+* The dashboard widget, the admin bar and the Posts column ask for stats only while the site is connected.
+* With returning-visitor tracking off, no stored visitor or session id is forwarded.
+* The device opt-out (#dd-ignore) also holds for outbound click tracking.
+* On sites that use First-Party Delivery, the label of a form submit is stored as text. Before, it reached the Forms report as an address (http://contact-form).
+* Expired rate limit rows are cleaned up.
+* Deleting the plugin with its data removes two more stored options.
+
 = 1.2.0 =
 
 * First-Party Delivery now relays the tracker's measurement signals (visible page size, device signals, scroll and pointer movement shape, the bot detector's details), so visits on sites that use it are judged with the same information as on every other site. Before, the relay dropped them.
@@ -481,6 +493,9 @@ Those two build inputs are not included in the distributed package. Ask for them
 * Fixed a fatal error that could break wp-admin on sites running several DevDome plugins when this one loaded first.
 
 == Upgrade Notice ==
+
+= 1.2.1 =
+Custom events work with First-Party Delivery, one-time keys are removed from reported addresses, and the shared DevDome library 1.7.18.
 
 = 1.2.0 =
 First-Party Delivery now relays the full measurement signals, and one-time secrets are removed from page addresses before they are sent.

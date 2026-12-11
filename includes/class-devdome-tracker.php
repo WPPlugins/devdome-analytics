@@ -228,14 +228,17 @@ class DEVDALYT_Tracker {
 	/** Delete this guard's expired transient pairs (the value row and its timeout row), nothing else. */
 	public static function dde_rate_sweep() {
 		global $wpdb;
-		$like = $wpdb->esc_like( '_transient_timeout_devdalyt_dd%_' ) . '%';
+		// One pattern per guard (dde = click beacon, ddp = event relay): a wildcard inside esc_like() is escaped and matches nothing.
+		$like_e = $wpdb->esc_like( '_transient_timeout_devdalyt_dde_' ) . '%';
+		$like_p = $wpdb->esc_like( '_transient_timeout_devdalyt_ddp_' ) . '%';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- scoped sweep of this plugin's own expired transients, the way core's delete_expired_transients() works.
 		$wpdb->query( $wpdb->prepare(
 			"DELETE a, b FROM {$wpdb->options} a, {$wpdb->options} b
-			 WHERE a.option_name LIKE %s
+			 WHERE ( a.option_name LIKE %s OR a.option_name LIKE %s )
 			   AND b.option_name = CONCAT('_transient_', SUBSTRING(a.option_name, 20))
 			   AND a.option_value < %d",
-			$like,
+			$like_e,
+			$like_p,
 			time()
 		) );
 	}
@@ -333,9 +336,9 @@ class DEVDALYT_Tracker {
 			'site_id'     => $site,
 			'site_domain' => $site,
 			'account_id'  => preg_match( '/^DD\d{8}$/', $acct ) ? $acct : null,
-			'page_url'    => $url( 'page_url' ),
-			'page_path'   => '' !== $path ? $path : null,
-			'referrer'    => $url( 'referrer' ),
+			'page_url'    => self::strip_url_secrets( $url( 'page_url' ) ),
+			'page_path'   => '' !== $path ? self::strip_url_secrets( $path ) : null,
+			'referrer'    => self::strip_url_secrets( $url( 'referrer' ) ),
 			'visitor_id'  => $id( 'visitor_id' ),
 			'session_id'  => $id( 'session_id' ),
 			'browser'     => $slug( 'browser' ),
@@ -343,7 +346,7 @@ class DEVDALYT_Tracker {
 			'device_type' => $slug( 'device_type' ),
 			'user_agent'  => $text( 'user_agent', 500 ),
 			'language'    => $text( 'language', 35 ),
-			'target_url'  => $url( 'target_url' ),
+			'target_url'  => self::mask_messaging_url( $url( 'target_url' ) ),
 			'via'         => 'click',
 			'asin'        => '' !== $asin ? $asin : null,
 			'adb'         => true === DEVDALYT_Rest::to_bool( isset( $raw['adb'] ) ? $raw['adb'] : false ) ? 1 : 0,
@@ -354,7 +357,7 @@ class DEVDALYT_Tracker {
 		if ( get_option( 'devdalyt_first_party', false ) ) {
 			$data['fp'] = true;
 		}
-		return $this->stamp_visitor_identity( $data );
+		return $this->stamp_visitor_identity( self::drop_ids_when_cookieless( $data ) );
 	}
 
 	/**
@@ -1024,14 +1027,21 @@ class DEVDALYT_Tracker {
 		// page_path is path+query and may hold %XX escapes (sanitize_text_field would strip them):
 		// allowlist printable ASCII only — no control bytes, no spaces, nothing a URI can't contain.
 		$path = isset( $raw['page_path'] ) && is_string( $raw['page_path'] ) ? substr( preg_replace( '/[^\x21-\x7E]/', '', $raw['page_path'] ), 0, 2000 ) : '';
+		// The target of a custom event can be a LABEL (a form's id or name, the host of an ad frame), not an address:
+		// esc_url_raw() turned "contact-form" into "http://contact-form" in the Forms report of a first-party site.
+		$target = $url( 'target_url' );
+		if ( 'custom' === $type && isset( $raw['target_url'] ) && is_string( $raw['target_url'] ) && ! preg_match( '~^(?:https?://|/)~i', $raw['target_url'] ) ) {
+			$label  = substr( sanitize_text_field( $raw['target_url'] ), 0, 200 );
+			$target = '' !== $label ? $label : null;
+		}
 		$data = array(
 			'event_type'    => $type,
 			'site_id'       => $site,
 			'site_domain'   => $site,
 			'account_id'    => preg_match( '/^DD\d{8}$/', $acct ) ? $acct : null,
-			'page_url'      => $url( 'page_url' ),
-			'page_path'     => '' !== $path ? $path : null,
-			'referrer'      => $url( 'referrer' ),
+			'page_url'      => self::strip_url_secrets( $url( 'page_url' ) ),
+			'page_path'     => '' !== $path ? self::strip_url_secrets( $path ) : null,
+			'referrer'      => self::strip_url_secrets( $url( 'referrer' ) ),
 			'visitor_id'    => $id( 'visitor_id' ),
 			'session_id'    => $id( 'session_id' ),
 			'browser'       => $slug( 'browser' ),
@@ -1047,9 +1057,12 @@ class DEVDALYT_Tracker {
 			'screen_height' => $num( 'screen_height', 20000 ),
 			'wd'            => true === DEVDALYT_Rest::to_bool( isset( $raw['wd'] ) ? $raw['wd'] : false ),
 			'source_marker' => $text( 'source_marker', 100 ),
-			'target_url'    => $url( 'target_url' ),
+			'target_url'    => self::mask_messaging_url( $target ),
 			'via'           => $slug( 'via' ),
 			'asin'          => '' !== $asin ? $asin : null,
+			// The name of a custom event (download, search, form_submit, 404, the site's own): the ingest refuses a
+			// custom event without one, so on a first-party site every one of them was lost (audit 1 Dec 2026).
+			'event_name'    => isset( $raw['event_name'] ) && is_string( $raw['event_name'] ) ? substr( preg_replace( '/[^a-z0-9_.-]/', '', strtolower( $raw['event_name'] ) ), 0, 40 ) : '',
 			// Event-specific extras, each individually bounded.
 			'engaged_seconds' => $num( 'engaged_seconds', 100000 ),
 			'interacted'      => true === DEVDALYT_Rest::to_bool( isset( $raw['interacted'] ) ? $raw['interacted'] : false ),
@@ -1091,7 +1104,7 @@ class DEVDALYT_Tracker {
 		}
 		// Drop empty-string/null extras so the forwarded body matches what track.js would have
 		// sent directly (the ingest treats absent and empty differently for some fields).
-		foreach ( array( 'source_marker', 'via', 'query', 'host', 'transit_from', 'transit_via', 'botd_kind', 'timezone', 'in_app', 'adb' ) as $k ) {
+		foreach ( array( 'source_marker', 'via', 'query', 'host', 'transit_from', 'transit_via', 'botd_kind', 'timezone', 'in_app', 'adb', 'event_name' ) as $k ) {
 			if ( '' === $data[ $k ] || null === $data[ $k ] ) {
 				unset( $data[ $k ] );
 			}
@@ -1101,7 +1114,118 @@ class DEVDALYT_Tracker {
 				unset( $data[ $k ] );
 			}
 		}
-		return $this->stamp_visitor_identity( $data );
+		return $this->stamp_visitor_identity( self::drop_ids_when_cookieless( $data ) );
+	}
+
+	/**
+	 * The address of a clicked link as it may be relayed: a link that names a messaging service anywhere goes on as its
+	 * site only (the browser script does not report it at all), a share link loses its query, one-time secrets are cut.
+	 */
+	private static function mask_messaging_url( $u ) {
+		if ( ! is_string( $u ) || '' === $u ) {
+			return $u;
+		}
+		$parts = wp_parse_url( $u );
+		$host  = is_array( $parts ) && isset( $parts['host'] ) ? strtolower( (string) $parts['host'] ) : '';
+		if ( '' === $host ) {
+			return $u;
+		}
+		$origin = ( isset( $parts['scheme'] ) && 'http' === strtolower( (string) $parts['scheme'] ) ? 'http' : 'https' ) . '://' . $host . ( isset( $parts['port'] ) ? ':' . (int) $parts['port'] : '' );
+		// A link that names a messaging service anywhere in it is not reported by the browser script at all. Whatever
+		// a browser sends all the same goes on as the site of the link only.
+		$once = rawurldecode( $u );
+		foreach ( array( $u, $once, rawurldecode( $once ) ) as $form ) {
+			if ( preg_match( '/whatsapp|telegram|(^|[^a-z0-9-])(wa|t)\.me(?![a-z0-9-])|(^|[^a-z])tg:/i', $form ) ) {
+				return $origin;
+			}
+		}
+		$path  = isset( $parts['path'] ) ? (string) $parts['path'] : '';
+		$query = isset( $parts['query'] ) ? (string) $parts['query'] : '';
+		$frag  = isset( $parts['fragment'] ) ? (string) $parts['fragment'] : '';
+		// What the browser script filters is filtered here as well (a browser can send anything): the text of a share
+		// link, and one-time secrets (nonce, reset token, linker values, the key of an order or of a password reset).
+		$reset = (bool) preg_match( '~/(wp-login\.php|lost-password)(/|$)~i', $path ) || (bool) preg_match( '/(^|&)action=(rp|resetpass|lostpassword)(&|$)/i', $query );
+		$keep  = array();
+		$cut   = false;
+		foreach ( explode( '&', $query ) as $pair ) {
+			if ( '' === $pair ) {
+				continue;
+			}
+			$eq   = strpos( $pair, '=' );
+			$name = rawurldecode( false === $eq ? $pair : substr( $pair, 0, $eq ) );
+			$val  = false === $eq ? '' : substr( $pair, $eq + 1 );
+			if ( preg_match( '/^(_wpnonce|reset-token|_gl|_ga_[a-z0-9]+)$/i', $name )
+				|| ( 0 === strcasecmp( $name, 'key' ) && ( $reset || 0 === stripos( rawurldecode( $val ), 'wc_order_' ) ) ) ) {
+				$cut = true;
+				continue;
+			}
+			$keep[] = $pair;
+		}
+		$frag_cut = '' !== $frag && false !== strpos( $frag, '=' );
+		$share    = (bool) preg_match( '~facebook\.|fb\.me|twitter\.|//x\.com|linkedin\.|instagram\.|pinterest\.|reddit\.|redd\.it|whatsapp|wa\.me|t\.me|telegram|tiktok\.|youtube\.|youtu\.be|sharer|/intent/|/submit\?~i', $origin . $path . ( $keep ? '?' : '' ) );
+		if ( $share ) {
+			return $origin . $path;
+		}
+		if ( ! $cut && ! $frag_cut ) {
+			return $u;
+		}
+		return $origin . $path . ( $keep ? '?' . implode( '&', $keep ) : '' ) . ( '' !== $frag && ! $frag_cut ? '#' . $frag : '' );
+	}
+
+	/**
+	 * The page address, its path and the referrer as they may be relayed: without one-time secrets (nonce, reset
+	 * token, linker values, the key of an order or of a password reset) and without a fragment that carries values.
+	 * The browser script cuts the same (cs); a page served from a cache with an older script can still send them.
+	 * Takes a full address or a path with query; anything without a secret comes back unchanged.
+	 */
+	private static function strip_url_secrets( $u ) {
+		if ( ! is_string( $u ) || '' === $u || ( false === strpos( $u, '?' ) && false === strpos( $u, '#' ) ) ) {
+			return $u;
+		}
+		$hash  = strpos( $u, '#' );
+		$frag  = false === $hash ? '' : substr( $u, $hash + 1 );
+		$rest  = false === $hash ? $u : substr( $u, 0, $hash );
+		$qpos  = strpos( $rest, '?' );
+		$base  = false === $qpos ? $rest : substr( $rest, 0, $qpos );
+		$query = false === $qpos ? '' : substr( $rest, $qpos + 1 );
+		$reset = (bool) preg_match( '~/(wp-login\.php|lost-password)(/|$)~i', $base ) || (bool) preg_match( '/(^|&)action=(rp|resetpass|lostpassword)(&|$)/i', $query );
+		$keep  = array();
+		$cut   = false;
+		foreach ( explode( '&', $query ) as $pair ) {
+			if ( '' === $pair ) {
+				continue;
+			}
+			$eq   = strpos( $pair, '=' );
+			$name = rawurldecode( false === $eq ? $pair : substr( $pair, 0, $eq ) );
+			$val  = false === $eq ? '' : substr( $pair, $eq + 1 );
+			if ( preg_match( '/^(_wpnonce|reset-token|_gl|_ga_[a-z0-9]+)$/i', $name )
+				|| ( 0 === strcasecmp( $name, 'key' ) && ( $reset || 0 === stripos( rawurldecode( $val ), 'wc_order_' ) ) ) ) {
+				$cut = true;
+				continue;
+			}
+			$keep[] = $pair;
+		}
+		$frag_cut = '' !== $frag && false !== strpos( $frag, '=' );
+		if ( ! $cut && ! $frag_cut ) {
+			return $u;
+		}
+		return $base . ( $keep ? '?' . implode( '&', $keep ) : '' ) . ( '' !== $frag && ! $frag_cut ? '#' . $frag : '' );
+	}
+
+	/**
+	 * Returning-visitor tracking off = no stored visitor or session id leaves the site. A page that was opened
+	 * before the switch went off still holds its ids and keeps sending them (clicks, the automatic engagement
+	 * reports); the relay drops them, and the ingest derives its own daily identity as for every cookieless event.
+	 *
+	 * @param array<string,mixed> $data Sanitized payload.
+	 * @return array<string,mixed>
+	 */
+	private static function drop_ids_when_cookieless( $data ) {
+		if ( ! get_option( 'devdalyt_returning_visitors', false ) ) {
+			$data['visitor_id'] = '';
+			$data['session_id'] = '';
+		}
+		return $data;
 	}
 
 	public function inject() {
@@ -1237,8 +1361,8 @@ class DEVDALYT_Tracker {
 		// replacement, and when nothing matches the block is returned untouched (Codex round 7: the old fallback
 		// dropped both inline blocks).
 		$done    = false;
-		$swapped = preg_replace_callback( '~<script\b([^>]*)>\s*</script>\s*~i', function ( $m ) use ( $attrs, $src, &$done ) {
-			if ( $done || ( false === strpos( $m[1], 'devdalyt-tracker-js' ) && false === strpos( $m[1], $src ) ) ) {
+		$swapped = preg_replace_callback( '~<script\b([^>]*)>\s*</script>\s*~i', function ( $m ) use ( $attrs, $src, $handle, &$done ) {
+			if ( $done || ( false === strpos( $m[1], $handle . '-js' ) && false === strpos( $m[1], $src ) ) ) {
 				return $m[0];
 			}
 			$done = true;
@@ -1273,6 +1397,7 @@ class DEVDALYT_Tracker {
 (function(){try{
 var C=__DDCFG_JSON__,FP=C.fp,S=C.s;
 if(window.__ddClick)return;window.__ddClick=1;
+try{if(location.hash==='#dd-ignore')localStorage.setItem('dd_ignore','1');else if(location.hash==='#dd-unignore')localStorage.removeItem('dd_ignore');}catch(_){}
 if(C.dnt&&(navigator.doNotTrack==='1'||window.doNotTrack==='1'||navigator.msDoNotTrack==='1'||navigator.globalPrivacyControl===true))return;
 // Cookieless (C.cl): the click carries NO id, like the tracker's pageviews, so the ingest derives the
 // same per-site daily identity for both and the click joins its visit (pipeline F3, 21 Oct 2026: 42 of 649
@@ -1283,6 +1408,12 @@ var ua=navigator.userAgent||'';
 var os=/Windows/.test(ua)?'windows':/Mac OS/.test(ua)?'macos':/Android/.test(ua)?'android':/iPhone|iPad|iPod/.test(ua)?'ios':/Linux/.test(ua)?'linux':'other';
 var br=/Edg\//.test(ua)?'edge':/Firefox\//.test(ua)?'firefox':/Chrome\//.test(ua)?'chrome':(/Safari\//.test(ua)&&!/Chrome\//.test(ua))?'safari':'other';
 var dev=/Mobile|Android|iPhone|iPad/.test(ua)?'mobile':'desktop';
+// Share and messaging links carry text the visitor or the shop typed (wa.me/?text=..., /intent/tweet?text=...): the
+// click is counted, the address is sent without its query and fragment.
+// A link that names a messaging service anywhere in it (WhatsApp, Telegram: an invitation, a group link, a prefilled
+// message) is not reported at all, as before 1.2.0: such a link can be private in its path, in a value or in a text.
+var MA=/whatsapp|telegram|(^|[^a-z0-9-])(wa|t)\.me(?![a-z0-9-])|(^|[^a-z])tg:/i;
+var ma=function(h){var c=[h];try{c.push(decodeURIComponent(c[0]));c.push(decodeURIComponent(c[1]));}catch(_){}return c.some(function(x){return MA.test(x);});};
 var SH=/facebook\.|fb\.me|twitter\.|\/\/x\.com|linkedin\.|instagram\.|pinterest\.|reddit\.|redd\.it|whatsapp|wa\.me|t\.me|telegram|tiktok\.|youtube\.|youtu\.be|sharer|\/intent\/|\/submit\?/i;
 // One-time secrets (order keys, reset keys, nonces, linker values, a fragment that carries values) never leave the browser.
 var cs=function(v,rel){try{var u=new URL(v,location.href),c=0,k=new URLSearchParams(),r=u.searchParams.getAll('action').some(function(x){return /^(rp|resetpass|lostpassword)$/i.test(x);})||/\/(wp-login\.php|lost-password)(\/|$)/i.test(u.pathname);u.searchParams.forEach(function(x,n){if(/^(_wpnonce|reset-token|_gl|_ga_[a-z0-9]+)$/i.test(n)||(/^key$/i.test(n)&&(r||/^wc_order_/i.test(x))))c++;else k.append(n,x);});var f=u.hash.indexOf('=')>=0;if(!c&&!f)return v;if(c)u.search=k.toString();if(f)u.hash='';return rel?u.pathname+u.search:u.href;}catch(_){return v;}};
@@ -1292,8 +1423,11 @@ var h=a.getAttribute('href')||'';if(!h||/^(#|mailto:|tel:|sms:|javascript:)/i.te
 var u;try{u=new URL(h,location.href);}catch(_){return;}
 // Same-host links (incl. /go/ and other transit slugs) are NOT beaconed: the server side of the
 // hop logs the redirect event itself — beaconing here double-counted every cloaked buy click.
-if(!u.host||u.host===location.host)return;if(SH.test(u.href))return;
-var p={event_type:'amazon_outbound_click',site_id:S,site_domain:S,account_id:C.ac||null,page_url:cs(location.href),page_path:cs(location.pathname+location.search,1),referrer:document.referrer||null,visitor_id:C.cl?null:gid('td_vid','localStorage'),session_id:C.cl?null:gid('td_sid','sessionStorage'),browser:br,os:os,device_type:dev,user_agent:ua,language:navigator.language,target_url:u.href,via:'click',asin:((a.getAttribute('data-asin')||'').toUpperCase())||null};
+if(!u.host||u.host===location.host)return;
+if(ma(u.href))return;
+// The device opt-out (#dd-ignore) holds for this listener too.
+try{if(localStorage.getItem('dd_ignore')==='1')return;}catch(_){}
+var p={event_type:'amazon_outbound_click',site_id:S,site_domain:S,account_id:C.ac||null,page_url:cs(location.href),page_path:cs(location.pathname+location.search,1),referrer:document.referrer?cs(document.referrer):null,visitor_id:C.cl?null:gid('td_vid','localStorage'),session_id:C.cl?null:gid('td_sid','sessionStorage'),browser:br,os:os,device_type:dev,user_agent:ua,language:navigator.language,target_url:SH.test(u.origin+u.pathname+(u.search?'?':''))?u.origin+u.pathname:cs(u.href),via:'click',asin:((a.getAttribute('data-asin')||'').toUpperCase())||null};
 var b=JSON.stringify(p);
 try{if(navigator.sendBeacon){navigator.sendBeacon(FP,new Blob([b],{type:'text/plain;charset=UTF-8'}));}else{fetch(FP,{method:'POST',body:b,keepalive:true,mode:'same-origin'});}}catch(_){}
 },true);
